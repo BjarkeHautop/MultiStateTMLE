@@ -3,9 +3,9 @@
 ## Author: Helene
 ## Created: Feb  4 2026 (08:47) 
 ## Version: 
-## Last-Updated: Aug 31 2026 (14:49) 
+## Last-Updated: Nov 23 2026 (12:46) 
 ##           By: Helene
-##     Update #: 963
+##     Update #: 1635
 #----------------------------------------------------------------------
 ## 
 ### Commentary: 
@@ -43,6 +43,16 @@ prepare.initial <- function(dt,
                             depend.time = list(),
                             fit.treatment = NULL,
                             prune.states = FALSE,
+                            ##### reduced model:
+                            reduced.model = FALSE,
+                            reduced.set.seed = NULL,
+                            reduced.method = "regression",   # or "aj"
+                            cens.reduced.model = NULL,       # censoring formula on reduced-state covariates ONLY,
+                            # in internal names, e.g.
+                            # "Surv(tstart, tstop, delta == 0) ~ A + L1 + L2 + L3 + Ny.1 + T.Ny.1"
+                            project.k0 = TRUE,
+                            project.k = TRUE, 
+                            browse.reduced = FALSE,
                             ##### hal parameters:
                             cut.time = 35,
                             cut.one.way = 15,
@@ -96,7 +106,7 @@ prepare.initial <- function(dt,
 
         recurse <- function(e) {
             if (is.call(e) && identical(e[[1]], as.name("[["))) {
-                # dt[["Z"]] → extract "Z"
+                # dt[["Z"]] -> extract "Z"
                 if (length(e) == 3 && is.character(e[[3]])) {
                     cols <<- c(cols, e[[3]])
                 }
@@ -109,15 +119,25 @@ prepare.initial <- function(dt,
         recurse(expr)
         unique(cols)
     }
+    
+    #-- corresponding delta values: 
+    process.deltas <- c(unlist(lapply(fit.types, function(fit.type) {
+        tmp.delta <- strsplit(fit.type[["model"]], "~")[[1]][1]
+        if (is.na(as.numeric(delta.out <- gsub(" |)", "", strsplit(tmp.delta, "==")[[1]][2])))) {
+            return(delta.out)
+        } else {
+            return(as.numeric(delta.out))
+        }      
+        ##as.numeric(substr(tmp.delta, nchar(tmp.delta)-1, nchar(tmp.delta)-1))
+    })))
 
+    cens.process.id <- (1:length(process.deltas))[process.deltas == 0 | process.deltas == "censoring"]
+   
     #-- covariates/predictors extracted from models: 
     varnames <- unique(c(
-        unlist(lapply(fit.types, function(fit.type) {
+        unlist(lapply(fit.types[1:length(fit.types) != cens.process.id], function(fit.type) {
             if (length(fit.type[["model"]])>0) return(strsplit(strsplit(fit.type[["model"]], "~")[[1]][2], "\\+|\\*")[[1]])
         })),
-        #unlist(as.character(lapply(fit.types[at.risk.ids], function(fit.type) {
-        #    setdiff(as.character(body(fit.type[["at.risk"]])[[2]][[2]]), c("[[", "dt"))
-        #})))
         unlist(lapply(fit.types[at.risk.ids], function(fit.type) {
             extract_dt_cols(fit.type[["at.risk"]])
         }))
@@ -139,12 +159,6 @@ prepare.initial <- function(dt,
         varnames <- unique(c(varnames[!varnames %in% interaction.names],
                              str_split(interaction.names, ":")[[1]]))
     }
-
-    #-- corresponding delta values: 
-    process.deltas <- c(as.numeric(unlist(lapply(fit.types, function(fit.type) {
-        tmp.delta <- strsplit(fit.type[["model"]], "~")[[1]][1]
-        as.numeric(substr(tmp.delta, nchar(tmp.delta)-1, nchar(tmp.delta)-1))
-    }))))
     
     #-- names of types
     process.names <- names(fit.types)
@@ -188,7 +202,7 @@ prepare.initial <- function(dt,
             dt[, (var.recurrent) := cumsum(delta == process.deltas[process.names == var.recurrent]), by = "id"]
         }
     }
-
+   
     ### this added June 4
     if (length(state.names)>0) {
         for (process.jj in 1:length(state.names[state.names %in% names(fit.types)])) {
@@ -199,10 +213,23 @@ prepare.initial <- function(dt,
     for (varname in state.names) {
         dt[, (varname) := c(0, get(varname)[-.N]), by = "id"]
     }
+    
+    max.count.types.all <- sapply(fit.types, function(fit.type) fit.type$max.count)
 
+    if (length(max.count.types <- max.count.types.all[((1:length(fit.types)) != cens.process.id) &
+                                                      sapply(max.count.types.all, function(each) length(each) > 0)])>0) {
+        max.count <- max(c(max.count, unlist(max.count.types)[unlist(max.count.types)<Inf]))
+    }
+
+    if (length(max.count.types.all <- max.count.types.all[sapply(max.count.types.all, function(each) length(each) > 0)])>0) {
+        max.count.all <- max(c(max.count, unlist(max.count.types.all)[unlist(max.count.types.all)<Inf]))
+    } else {
+        max.count.all <- max.count
+    }
+    
     if (length(which.recurrent) > 0) {
         for (var.recurrent in which.recurrent) {
-            for (count.jj in 1:max.count) {
+            for (count.jj in 1:max.count.all) {
                 dt[, (paste0(var.recurrent, ".", count.jj)) := (dt[[var.recurrent]] >= count.jj)]
             }
         }
@@ -222,20 +249,23 @@ prepare.initial <- function(dt,
             time.var <- names(depend.time)[time.jj]
             time.fun <- depend.time[[time.jj]]
             suppressWarnings(
-                dt[, (paste0("T.", time.var)) := min(time[c(get(time.var)[-1],get(time.var)[.N]) == 1]), by = "id"]
+                dt[, (paste0("Time.", time.var)) := min(time[c(get(time.var)[-1],get(time.var)[.N]) == 1]), by = "id"]
             )
-            dt[tstart < get(paste0("T.", time.var)), (paste0("T.", time.var)) := 0] #time.fun(tstart)
-            dt[tstart >= get(paste0("T.", time.var)), (paste0("T.", time.var)) := as.numeric(time.fun(get(paste0("T.", time.var))))]
+            dt[tstart < get(paste0("Time.", time.var)), (paste0("Time.", time.var)) := 0] #time.fun(tstart)
+            dt[tstart >= get(paste0("Time.", time.var)), (paste0("T.", time.var)) := as.numeric(time.fun(get(paste0("Time.", time.var))))]
             varnames <- c(varnames, paste0("T.", time.var))
+            varnames2 <- c(varnames, paste0("Time.", time.var))
             state.names <- c(state.names, paste0("T.", time.var))
+            state.names2 <- c(state.names, paste0("Time.", time.var))
         }
+    } else {
+        varnames2 <- c(varnames)
+        state.names2 <- c(state.names)
     }
 
     #--------------------------------
     #-- intervention part; for clever weight estimation:
     # (we start with cox models, if HAL is specified this is fitted later)
-
-    cens.process.id <- (1:length(process.deltas))[process.deltas == 0]
 
     dt[, idN := 1:.N, by = "id"]
     if (fit.treatment[["fit"]] == "glm" & length(fit.treatment[["model"]])>0) {
@@ -248,22 +278,33 @@ prepare.initial <- function(dt,
     #--------------------------------
     #-- outcome / clever covariate part:
     # (we start with cox models, if HAL is specified this is fitted later)
-    ## browser()
     fit.cox.types <- lapply(1:length(fit.types), function(fit.type.jj) {
         model.jj <- fit.types[[fit.type.jj]][["model"]]
         if (length(depend.time)>0) {
             for (time.jj in 1:length(depend.time)) {
-                model.jj <-
-                    gsub(paste0("T.", names(depend.time)[time.jj]),
-                         paste0("as.factor(", paste0("T.", names(depend.time)[time.jj]), ")"),
-                         model.jj)
+                if (length(unique(dt[[paste0("T.", names(depend.time)[time.jj])]]))<10) {
+                    model.jj <-
+                        gsub(paste0("T.", names(depend.time)[time.jj]),
+                             paste0("as.factor(", paste0("T.", names(depend.time)[time.jj]), ")"),
+                             model.jj)
+                }
             }
         }
+
+        if (names(fit.types)[fit.type.jj] %in% names(max.count.types.all)) {
+            max.count.jj <- unlist(max.count.types.all[names(fit.types)[fit.type.jj]])
+        } else {
+            max.count.jj <- max.count
+        }
+       
         if (length(which.recurrent) > 0) {
             for (var.recurrent in which.recurrent) {
                 model.jj <- gsub(paste0("\\+", var.recurrent),
-                                 paste0(paste0("+", var.recurrent, ".", 1:max.count), collapse = ""),
-                                 model.jj)
+                                 #paste0(paste0("+", var.recurrent, ".", 1:max.count.jj), collapse = ""),
+                {if (max.count.jj == Inf) {
+                     paste0(paste0("+", var.recurrent), paste0(paste0("+", var.recurrent, ".", 1:max.count), collapse = ""))
+                 } else paste0(paste0("+", var.recurrent, ".", 1:max.count.jj), collapse = "")},
+                model.jj)
             }
         }
         if (fit.type.jj %in% at.risk.ids) {
@@ -281,6 +322,16 @@ prepare.initial <- function(dt,
         tmp.type <- suppressWarnings(setDT(basehaz(tmp.cox, centered=(!return.parameters.for.simulation))))[, (paste0("dhazard.", names(fit.types)[fit.type.jj])) := c(hazard[1],diff(hazard))][, (paste0("hazard.", names(fit.types)[fit.type.jj])) := hazard][, -"hazard", with = FALSE]
         return(list(fit.cox = tmp.cox, tmp.type = tmp.type[tmp.type[[paste0("dhazard.", names(fit.types)[fit.type.jj])]]>0]))
     })
+
+    if (reduced.model != 0 && reduced.method == "aj") {
+        if (length(cens.reduced.model) == 0)
+            stop("reduced.method = 'aj' needs cens.reduced.model (censoring on reduced-state covariates only)")
+        fit.cens.r <- coxph(as.formula(cens.reduced.model), data = dt,
+                            control = coxph.control(timefix = FALSE))
+        if (verbose) print(fit.cens.r)
+        base.cens.r <- setDT(basehaz(fit.cens.r, centered = TRUE))[
+          , dhazard.cens_r := c(hazard[1], diff(hazard))][dhazard.cens_r > 0, .(time, dhazard.cens_r)]
+    }
 
     if (return.parameters.for.simulation) {
 
@@ -360,8 +411,8 @@ prepare.initial <- function(dt,
 
     #-- collect data with all time-points;
     tmp.inner <- merge(dt[, time.obs := time], all.times, by = c("id", "time"), all = TRUE)[order(id, time.obs)]
-    
-    for (varname in varnames) {
+
+    for (varname in varnames2) {
         tmp.inner[, (varname) := na.locf(get(varname)), by = "id"]
     }
 
@@ -385,6 +436,12 @@ prepare.initial <- function(dt,
         tmp.long[is.na(get(paste0("dhazard.", names(fit.types)[fit.type.jj]))), (paste0("dhazard.", names(fit.types)[fit.type.jj])) := 0]
     }
 
+    if (reduced.model != 0 && reduced.method == "aj") {
+        tmp.long <- merge(tmp.long, base.cens.r, by = "time", all.x = TRUE)
+        tmp.long[is.na(dhazard.cens_r), dhazard.cens_r := 0]
+        setorder(tmp.long, id, time)
+    }
+
     if (length(state.names)>0) {
         for (process.jj in 1:length(state.names[state.names %in% names(fit.types)])) {
             tmp.long[, (state.names[process.jj]) := cumsum(1*(delta == state.deltas[process.jj])), by = "id"]
@@ -392,14 +449,14 @@ prepare.initial <- function(dt,
     }
     
     if (length(state.names)>0) {
-        for (varname in state.names[state.names %in% names(fit.types)]) {
+        for (varname in state.names2[state.names2 %in% names(fit.types)]) {
             tmp.long[, (varname) := c(0, get(varname)[-.N]), by = "id"]
         }
     }
 
     if (length(which.recurrent) > 0) {
         for (var.recurrent in which.recurrent) {
-            for (count.jj in 1:max.count) {
+            for (count.jj in 1:max.count.all) {
                 tmp.long[, (paste0(var.recurrent, ".", count.jj)) := (tmp.long[[var.recurrent]] >= count.jj)]
             }
         }
@@ -422,10 +479,10 @@ prepare.initial <- function(dt,
             if (is.na(time.value)) time.value <- 1
             time.fun <- depend.time[[time.jj]]
             suppressWarnings(
-                tmp.long[, (paste0("T.", time.var)) := min(time[c(get(time.var)[-1],get(time.var)[.N]) == time.value]), by = "id"]
+                tmp.long[, (paste0("Time.", time.var)) := min(time[c(get(time.var)[-1],get(time.var)[.N]) == time.value]), by = "id"]
             )
-            tmp.long[tstart < get(paste0("T.", time.var)), (paste0("T.", time.var)) := 0] #time.fun(tstart)
-            tmp.long[tstart >= get(paste0("T.", time.var)), (paste0("T.", time.var)) := as.numeric(time.fun(get(paste0("T.", time.var))))]
+            tmp.long[tstart < get(paste0("Time.", time.var)), (paste0("Time.", time.var)) := 0] #time.fun(tstart)
+            tmp.long[tstart >= get(paste0("Time.", time.var)), (paste0("T.", time.var)) := as.numeric(time.fun(get(paste0("Time.", time.var))))]
             tmp.long[, (paste0("time.", time.var)) := as.numeric(time.fun(time))]
         }
     }
@@ -976,35 +1033,6 @@ prepare.initial <- function(dt,
             ### browser()
             tmp.long.reduced[, x:=x.vector]
 
-            if (FALSE) {
-                
-                mf <- model.frame(
-                    formula(hal.formula.main),
-                    data = tmp.long.reduced,
-                    na.action = na.omit
-                )
-
-                dim(mf)
-
-                attr(mf, "na.action")
-                length(attr(mf, "na.action"))
-
-                mf <-  model.frame(
-                    formula(hal.formula.main),
-                    data = tmp.long.reduced,
-                    na.action = na.pass
-                )
-
-                dim(mf)
-
-
-                
-                vars <- all.vars(formula(hal.formula.main))
-                vars
-                colSums(is.na(tmp.long.reduced[, vars, drop = FALSE]))
-
-            }
-
             if (length(seed.hal) == 0) seed.hal <- sample(1e8, 1)
 
             fit.hals <- lapply(deltas.hal, function(delta.value) {
@@ -1517,6 +1545,349 @@ prepare.initial <- function(dt,
     #-- predict for different values of state and intervention on baseline treatment:
     
     tmp.long[, state := 0]
+
+    for (aa in a) {
+        
+        if (intervene.A0) {
+            tmp.long[, (paste0("clever.weight.a", aa)) := clever.weight*
+                           (A0.obs == aa)/((pi.A0.1^(A0.obs == 1)*(1-pi.A0.1)^(A0.obs == 0)))]
+            weight.name <- paste0("clever.weight.a", aa)
+        } else {
+            weight.name <- "clever.weight"
+        }
+
+          if (reduced.model != 0 && reduced.method == "regression") {
+
+              if (browse.reduced) browser()
+
+              if (length(max.count.reduced <- max.count.types[names(max.count.types) != "censoring"])>0) {
+                  state.vars <- c(varnames[!varnames %in% intersect(process.names, varnames)],
+                                  paste0(intersect(process.names, varnames), ".", 1:max(unlist(max.count.reduced))))
+              } else {
+                  state.vars <- c(varnames[!varnames %in% intersect(process.names, varnames)],
+                                  paste0(intersect(process.names, varnames), ".", 1:max.count))
+              }
+            
+              print(state.vars)
+
+              state.vars[state.vars == A0.name] <- "A0.obs"
+              state.vars <- unique(state.vars)
+
+              SL.hal.small <- function(
+                                       Y,
+                                       X,
+                                       newX,
+                                       family,
+                                       obsWeights,
+                                       id,
+                                       ...
+                                       ) {
+                  hal9001::SL.hal9001(
+                               Y = Y,
+                               X = X,
+                               newX = newX,
+                               family = family,
+                               obsWeights = obsWeights,
+                               id = id,
+                               max_degree = 2,
+                               smoothness_orders = 1,
+                               num_knots = 3,
+                               ...
+                           )
+              }
+
+              SL.library <- c(
+                  "SL.mean",
+                  "SL.glm",
+                  "SL.glm.interaction",
+                  "SL.gam",
+                  "SL.hal9001"#,
+                  #"SL.hal.small"
+              )
+
+              cols.clear <- c(
+                  "C_k_0",
+                  "C_k",
+                  "C_k_prev",
+                  "C_jump",
+                  "C_k_0_prev",
+                  "Y_k",
+                  "rho_k_0",
+                  "rho_k_jump",
+                  "rho_k0_jump",
+                  "w.bar"
+              )
+
+              if (TRUE) {
+
+                  tmp.long[, regress.among := 1*(time <= final.time & tmp.long[[weight.name]]>0)]
+
+                  if (length(reduced.set.seed)>0) set.seed(reduced.set.seed)
+                  
+                  fit.projected <- SuperLearner(tmp.long[regress.among>0][[weight.name]],
+                                                tmp.long[regress.among>0, c(state.vars, "time"),
+                                                         with = FALSE],
+                                                SL.library = SL.library,
+                                                id = tmp.long[regress.among>0]$id)
+
+                  if (verbose) print(fit.projected)
+
+                  tmp.long[regress.among == 1, w.bar
+                           := predict(fit.projected,
+                                      newdata = tmp.long[regress.among>0, c(state.vars, "time"), with = FALSE]
+                                    , onlySL = TRUE)$pred]
+                  tmp.long[regress.among == 0, w.bar := 0]
+
+                  if (FALSE) {
+                      summary(tmp.long[time <= final.time, c("w.bar", paste0("clever.weight.a", aa)), with = FALSE])
+                      tmp.long[w.bar>0, plot(get(paste0("clever.weight.a", aa)), w.bar)]
+                      abline(a = 0, b = 1, col = "red")
+                  }
+
+                  if (intervene.A0) {
+                      setnames(tmp.long, "w.bar", paste0("clever.weight.a", aa, "_reduced"))
+                  } else {
+                      setnames(tmp.long, "w.bar", "clever.weight_reduced")
+                  }
+
+              } else {
+
+              tmp.long[, (intersect(cols.clear, names(tmp.long))) := NULL]
+            
+              max.k <- tmp.long[, max(na.omit(idN))]
+              tmp.long[, k.counter := na.locf(idN, na.rm = FALSE), by = "id"]
+              tmp.long[is.na(k.counter), k.counter := 0]
+
+              tmp.long[, k.overall.first := (1:.N == 1), by = "id"]
+              tmp.long[, k.first := (1:.N == 1), by = c("id", "k.counter")]
+
+              ## tmp.long[, unique.state.id := (1:.N), by = c("id", state.vars)]
+              ## tmp.long[, unique.state.id := cumsum(unique.state.id == 1), by = "id"]
+              ## tmp.long[id == 1, table(Ny, unique.state.id)]
+
+              ###browser()
+
+              if (intervene.A0) {
+                  tmp.long[, rho_k0_jump := (A0.obs == aa)/((pi.A0.1^(A0.obs == 1)*(1-pi.A0.1)^(A0.obs == 0)))]
+              } else {
+                  tmp.long[, rho_k0_jump := 1]
+              }
+
+              tmp.long[k.overall.first == 1, Y_k := rho_k0_jump]
+              ###browser()
+
+              if (project.k0) {
+                  if (FALSE) {
+                      fit.k0 <- glm(paste0("Y_k ~ ", paste0(state.vars, collapse = "+")),
+                                    data = tmp.long[k.counter == 0 & k.first == 1 & rho_k0_jump>0])
+                  } else {
+                      fit.k0 <- SuperLearner(tmp.long[time <= final.time & k.overall.first == 1 & rho_k0_jump>0][["Y_k"]],
+                                             tmp.long[time <= final.time & k.overall.first == 1 & rho_k0_jump>0][, state.vars, with = FALSE],
+                                             SL.library = SL.library,
+                                             id = tmp.long[time <= final.time & k.overall.first == 1 & rho_k0_jump>0]$id)
+                  }
+                  tmp.long[k.overall.first == 1 & rho_k0_jump == 0, C_k := 0]
+                  if (FALSE) {
+                      tmp.long[k.counter == 0 & k.first == 1 & rho_k0_jump>0, C_k := predict(fit.k0, newdata = tmp.long[k.counter == 0 & rho_k0_jump>0], type = "response")]
+                  } else {
+                      tmp.long[k.overall.first == 1 & rho_k0_jump>0,
+                               C_k := predict(fit.k0, newdata = tmp.long[k.overall.first == 1 & rho_k0_jump>0][, state.vars, with = FALSE], onlySL = TRUE)$pred]
+                  }
+              } else {
+                  tmp.long[k.overall.first == 1, C_k := Y_k]
+              }
+              ### REMOVE THIS (just for testing):
+              ##### tmp.long[k.counter == 0 & rho_k0_jump>0, C_k := Y_k]
+              ### REMOVE DONE.
+              tmp.long[k.counter == 0 | k.overall.first == 1, C_k_0 := C_k]
+              tmp.long[(k.first == 1 & k.counter == 0) | k.overall.first == 1, C_jump := C_k]
+              tmp.long[, C_k_prev := na.locf(C_jump, na.rm = FALSE), by = c("id")]
+
+            #######################################################
+            ## censoring specifically:
+            
+            censoring.name <- names(fit.types)[cens.process.id]
+            censoring.increment <- paste0("P.", censoring.name)
+
+              if (TRUE) {
+                  fit.projected <- SuperLearner(tmp.long[time <= final.time & get(paste0("dhazard.", censoring.name))>0][[paste0("exp.", censoring.name)]],
+                                                tmp.long[time <= final.time & get(paste0("dhazard.", censoring.name))>0, c(state.vars, "time"),
+                                                         with = FALSE],
+                                                SL.library = SL.library,
+                                                id = tmp.long[time <= final.time & get(paste0("dhazard.", censoring.name))>0]$id)
+
+                if (verbose) print(fit.projected)
+                tmp.long[get(paste0("dhazard.", censoring.name))>0, (paste0(censoring.increment, "_reduced"))
+                         := get(paste0("dhazard.", censoring.name))*predict(fit.projected, newdata = tmp.long[get(paste0("dhazard.", censoring.name))>0, c(state.vars, "time"), with = FALSE], onlySL = TRUE)$pred]
+                tmp.long[get(paste0("dhazard.", censoring.name)) == 0, (paste0(censoring.increment, "_reduced")) := 0]
+
+            } else {
+                tmp.long[, (paste0(censoring.increment, "_reduced")) := get(censoring.increment)]
+            }
+                
+            if (FALSE) {
+                tmp.long[, c(censoring.increment, paste0(censoring.increment, "_reduced")), with = FALSE]
+            }
+
+              ## need to move indexation! is restored at the end.
+              if (TRUE) {
+                  for (state.var in state.vars) {
+                      tmp.long[, (paste0(state.var, "_pre")) := get(state.var)]
+                      tmp.long[, (state.var) := c(get(state.var)[-1], get(state.var)[.N]), by = "id"]
+                  }
+
+                state.vars.pre <- paste0(state.vars, "_pre")
+              }
+
+              tmp.long[, reduced.state.change :=
+                             time <= final.time&
+                             Reduce(
+                                 `|`,
+                                 Map(
+                                     function(pre, post) {
+                                         !is.na(post) &
+                                             pre != post
+                                     },
+                                     .SD[, ..state.vars.pre],
+                                     .SD[, ..state.vars]
+                                 )
+                             )
+                       ]
+
+              ##browser()
+              
+              if (FALSE) {
+                  count.by.k <- tmp.long[rho_k0_jump > 0, length(unique(id)), by = "k.counter"]
+                  max.k.separate <- max(count.by.k[[1]][count.by.k[[2]] >= 50])
+              } else {
+                  max.s <- max((count.s <- tmp.long[, cumsum(reduced.state.change == 1), by = "id"])[[2]])
+                  max.s.separate <- max(count.s[, count := length(unique(id)), by = "V1"][count >= 50][["V1"]])
+              }
+              
+              tmp.long[, s.counter := cumsum(reduced.state.change == 1), by = "id"]
+              tmp.long[, s.counter.1 := c(0, s.counter[-.N]), by = "id"]
+              
+                  tmp.long[, k.counter.1 := c(0, k.counter[-.N]), by = "id"]
+            
+                  tmp.long[, rho_k_0 := exp(-cumsum((0 - get(paste0(censoring.increment, "_reduced"))))), by = c("id", "s.counter.1")]
+                  tmp.long[, rho_k_jump := 1]
+
+                  tmp.long[s.counter.1 == 0, C_k_0 := C_k_prev*rho_k_0, by = "id"]
+
+              ##max.k.separate <- 1
+
+              ##browser()
+
+                  for (kkk in 1:max.s) {
+                      ##print(kkk)
+                      #tmp.long[s.counter <= kkk, C_k_0_prev := c(C_k_0[1], C_k_0[-.N]), by = "id"]
+                      #tmp.long[s.counter == kkk & reduced.state.change, Y_k := C_k_0_prev*rho_k_jump]
+                      tmp.long[s.counter == kkk & reduced.state.change, Y_k := C_k_0*rho_k_jump]
+                      if (FALSE) {
+                          if (kkk <= max.s.separate) {
+                              fit.k <- glm(paste0("Y_k ~ ", paste0(state.vars, collapse = "+")),
+                                           data = tmp.long[s.counter == kkk & reduced.state.change & rho_k0_jump>0])
+                          } else {
+                              fit.k <- glm(paste0("Y_k ~ factor(s.counter)+", paste0(state.vars, collapse = "+")),
+                                           data = tmp.long[s.counter <= kkk & s.counter >= max.s.separate & reduced.state.change & rho_k0_jump>0])
+                          }
+                      } else {
+                          if (project.k) {
+                              if (kkk <= max.s.separate) {
+                                  fit.k <- SuperLearner(
+                                      tmp.long[time <= final.time & s.counter == kkk & reduced.state.change & rho_k0_jump>0][["Y_k"]],
+                                      tmp.long[time <= final.time & s.counter == kkk & reduced.state.change & rho_k0_jump>0][, c("time", state.vars), with = FALSE],
+                                      SL.library = SL.library,
+                                      id = tmp.long[time <= final.time & s.counter == kkk & reduced.state.change & rho_k0_jump>0]$id)
+                              } else {
+                                  fit.k <- SuperLearner(
+                                      tmp.long[time <= final.time & s.counter <= kkk & s.counter >= max.s.separate & reduced.state.change & rho_k0_jump>0][["Y_k"]],
+                                      tmp.long[time <= final.time & s.counter <= kkk & s.counter >= max.s.separate & reduced.state.change & rho_k0_jump>0][, c("time", "s.counter", state.vars), with = FALSE],
+                                      SL.library = SL.library,
+                                      id = tmp.long[time <= final.time & s.counter <= kkk & s.counter >= max.s.separate & reduced.state.change & rho_k0_jump>0]$id)
+                              }
+                              tmp.long[s.counter == kkk & rho_k0_jump == 0, C_k := 0]
+                              if (FALSE) {
+                                  tmp.long[s.counter == kkk & reduced.state.change & rho_k0_jump>0, C_k := predict(fit.k, newdata = tmp.long[s.counter == kkk & reduced.state.change & rho_k0_jump>0], type = "response")]
+                              } else {
+                                  if (kkk <= max.s.separate) {
+                                      tmp.long[s.counter == kkk & reduced.state.change & rho_k0_jump>0,
+                                               C_k := predict(fit.k, newdata = tmp.long[s.counter == kkk & reduced.state.change & rho_k0_jump>0][, c("time", state.vars), with = FALSE], onlySL = TRUE)$pred]
+                                  } else {
+                                      tmp.long[s.counter == kkk & reduced.state.change & rho_k0_jump>0,
+                                               C_k := predict(fit.k, newdata = tmp.long[s.counter == kkk & reduced.state.change & rho_k0_jump>0][, c("time", "s.counter", state.vars), with = FALSE], onlySL = TRUE)$pred]
+                                  }
+                              }
+                          } else {
+                              tmp.long[s.counter == kkk & reduced.state.change, C_k := Y_k]
+                          }
+                      }
+                 
+                  ### REMOVE THIS:
+                  ######## tmp.long[s.counter == kkk & rho_k0_jump>0, C_k := Y_k]
+                  ### REMOVE DONE.
+                  tmp.long[reduced.state.change & s.counter == kkk, C_jump := C_k] # & s.counter == kkk
+                  tmp.long[, C_k_prev := na.locf(C_jump, na.rm = FALSE), by = c("id")]
+                  tmp.long[s.counter.1 == kkk, C_k_0 := C_k_prev*rho_k_0, by = "id"]
+                  ##mp.long[, C_k_prev := c(0, C_k[-.N]), by = c("id")]        
+                  ### C_k --- a la glm(Y_k~L0+A0) among k' <= kkk AT time of k'th time
+              }
+
+                  tmp.long[, w.bar := C_k_0*(time <= final.time)]
+
+                  if (FALSE) {
+                      summary(tmp.long[time <= final.time & s.counter == 0, c("w.bar", paste0("clever.weight.a", aa)), with = FALSE])
+                      summary(tmp.long[time <= final.time, c("w.bar", paste0("clever.weight.a", aa)), with = FALSE])
+                      tmp.long[s.counter == 0 & reduced.state.change & w.bar>0, c(paste0("clever.weight.a", aa), "w.bar"), with = FALSE]
+                      tmp.long[s.counter == 0 & reduced.state.change & w.bar>0, plot(get(paste0("clever.weight.a", aa)), w.bar)]
+                      tmp.long[s.counter == 3 & reduced.state.change & w.bar>0, c(paste0("clever.weight.a", aa), "w.bar"), with = FALSE]
+                      par(mfrow = c(3,3))
+                      for (iii in 1:9) {
+                          tmp.long[s.counter == iii & w.bar>0, plot(get(paste0("clever.weight.a", aa)), w.bar)]
+                          abline(a = 0, b = 1)
+                      }
+
+                      tmp.long[
+                          time <= final.time,
+                          .(
+                              n = .N,
+                              n.complete = sum(
+                                  is.finite(w.bar) &
+                                  is.finite(get(paste0("clever.weight.a", aa)))
+                              ),
+                              mean.abs.diff = mean(
+                                  abs(w.bar - get(paste0("clever.weight.a", aa))),
+                                  na.rm = TRUE
+                              ),
+                              max.abs.diff = max(
+                                  abs(w.bar - get(paste0("clever.weight.a", aa))),
+                                  na.rm = TRUE
+                              ),
+                              correlation = cor(
+                                  w.bar,
+                                  get(paste0("clever.weight.a", aa)),
+                                  use = "complete.obs"
+                              )
+                          )
+                      ]
+
+                      if (FALSE) tmp.long[, plot(w.bar, get(paste0("clever.weight.a", aa)))]
+                  }
+
+                  if (intervene.A0) {
+                      setnames(tmp.long, "w.bar", paste0("clever.weight.a", aa, "_reduced"))
+                  } else {
+                      setnames(tmp.long, "w.bar", "clever.weight_reduced")
+                  }
+
+                  ## indexation is restored here:
+                  if (TRUE) {
+                      tmp.long[, (state.vars) := .SD, .SDcols = state.vars.pre]
+                      tmp.long[, (state.vars.pre) := NULL]
+                  }
+              }
+          }
+    }
    
     for (aa in a) {
 
@@ -1689,6 +2060,13 @@ prepare.initial <- function(dt,
                         ## }
                     }
 
+                    if (reduced.model != 0 && reduced.method == "aj") {
+                        lp.cr <- predict(fit.cens.r, newdata = tmp.state, type = "lp")
+                        chunk.out[[paste0(if (intervene.A0) paste0("P.a", aa, ".") else "P.",
+                                          "cens_r.", state.jj)]] <-
+                            as.numeric(tmp.long[["dhazard.cens_r"]] * exp(lp.cr))
+                    }
+
                     ## outchunk.out[["state"]] <- 0
                     chunk.out[["state"]][which.jj == 1] <- state.jj
 
@@ -1701,7 +2079,8 @@ prepare.initial <- function(dt,
                 
                 return(chunk.out)
             },
-            mc.cores = min(detectCores()-5, use.cores.prediction, use.cores))
+            mc.cores = {if (is.na(use.mc <- min(detectCores()-5, use.cores.prediction, use.cores))) 1 else if (use.mc<1) 1 else use.mc}
+        )
 
         for (out in tmp.list) {
 
@@ -1865,6 +2244,19 @@ prepare.initial <- function(dt,
     }
 
     depend.matrix <- depend.matrix[, !names(depend.matrix)[names(depend.matrix) == "state.row.index"], with = FALSE]
+
+    if (reduced.model != 0 && reduced.method == "aj") {
+        for (aa in a) {
+            tmp.long <- reduced.weight.aj(tmp.long = tmp.long,
+                                          depend.matrix = depend.matrix,
+                                          process.names = process.names,
+                                          process.types = process.types,
+                                          cens.process.id = cens.process.id,
+                                          aa = aa,
+                                          intervene.A0 = intervene.A0,
+                                          verbose = verbose)
+        }
+    }
     
     return(list(
         tmp.long = tmp.long,

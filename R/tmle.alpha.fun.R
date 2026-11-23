@@ -3,9 +3,9 @@
 ## Author: Helene
 ## Created: Feb  4 2026 (12:51) 
 ## Version: 
-## Last-Updated: Sep  1 2026 (06:21) 
+## Last-Updated: Nov  3 2026 (14:55) 
 ##           By: Helene
-##     Update #: 499
+##     Update #: 507
 #----------------------------------------------------------------------
 ## 
 ### Commentary: 
@@ -27,6 +27,7 @@ tmle.alpha.fun <- function(target = "z",
                            only.first = NULL,
                            target.only.in.state = NULL, # function(states) (states[["L"]]==states[["Z"]]),
                            target.by.state = FALSE,
+                           reduced.model = FALSE,
                            conv.const = 1,
                            one.step = FALSE,
                            verbose = FALSE,
@@ -170,7 +171,13 @@ tmle.alpha.fun <- function(target = "z",
     }
     
     if (length(a)>0) {
-        tmp.long[, clever.weight := tmp.long[[paste0("clever.weight.a", a)]]]
+        if (reduced.model) {
+            tmp.long[, clever.weight := tmp.long[[paste0("clever.weight.a", a, "_reduced")]]]
+        } else {
+            tmp.long[, clever.weight := tmp.long[[paste0("clever.weight.a", a)]]]
+        }
+    } else if (reduced.model) {
+        tmp.long[, clever.weight := tmp.long[["clever.weight_reduced"]]]
     }
 
     if (length(output.weights)>0) {
@@ -245,7 +252,7 @@ tmle.alpha.fun <- function(target = "z",
                 get.years.lost = (length(years.lost)>0),
                 years.lost.block.size = years.lost,
                 clever.by.state = target.by.state,
-                mc.cores = min(detectCores()-1, use.cores)
+                mc.cores = {if (is.na(use.mc <- min(detectCores()-1, use.cores))) 1 else if (use.mc<1) 1 else use.mc}
             )
         })
 
