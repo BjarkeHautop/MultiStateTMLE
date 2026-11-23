@@ -3,9 +3,9 @@
 ## Author: Helene
 ## Created: Feb  4 2026 (08:47) 
 ## Version: 
-## Last-Updated: Nov 23 2026 (12:46) 
+## Last-Updated: Nov 23 2026 (15:10) 
 ##           By: Helene
-##     Update #: 1635
+##     Update #: 1640
 #----------------------------------------------------------------------
 ## 
 ### Commentary: 
@@ -37,6 +37,7 @@ prepare.initial <- function(dt,
                             use.exponential = FALSE,
                             verbose.exponential = FALSE,
                             browse = FALSE,
+                            browse.final = FALSE,
                             max.count = 1,
                             a = NULL,
                             derived.vars = list(),
@@ -1471,7 +1472,8 @@ prepare.initial <- function(dt,
                 derived.var <- names(derived.vars)[derived.jj]
                 derived.fun <- derived.vars[[derived.jj]]
                 if (derived.var %in% names(depend.matrix)) {
-                    depend.matrix <- depend.matrix[, names(depend.matrix) != derived.var, with = FALSE]
+                    #depend.matrix <- depend.matrix[, names(depend.matrix) != derived.var, with = FALSE]
+                    depend.matrix <- unique(depend.matrix[, names(depend.matrix) != derived.var, with = FALSE])
                 }
                 depend.matrix[, derived.var := derived.fun(depend.matrix)]
                 if (any(sapply(derived.cols <- extract_dt_cols(derived.fun), function(varname) max.count < max(unique(tmp.long[[varname]]))))) {
@@ -2093,6 +2095,8 @@ prepare.initial <- function(dt,
         }
 
     }
+
+    if (browse.final) browser()
 
     names.P <- names(tmp.long)[substr(names(tmp.long), 1, 2) == "P."]
 
