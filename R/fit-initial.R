@@ -66,6 +66,21 @@
 #' The state space holds the states that can be reached from the start
 #' under the `at_risk` conditions, and those in the data.
 #'
+#' @section Marks:
+#' A value recorded at each event of a process, such as a comorbidity score
+#' recorded at each readmission, enters through one process per value, such
+#' as `readmission_0` and `readmission_1` for a score of 0 and 1, each with
+#' its own hazard model. A [state_variable()] gives the current value: it
+#' starts at the baseline covariate and is set by each event, as in
+#' `state_variable(start = ~ score, readmission_0 = 0, readmission_1 = 1)`.
+#' The hazards can then use it by name. An intervention on the event scales
+#' the hazards of all its processes, as in
+#' `scale_intensity(readmission_0 = 0.5, readmission_1 = 0.5)`, and
+#' `risk(readmission_0, readmission_1)` estimates the risk of each.
+#'
+#' Only values that change at the events of the modelled processes can be
+#' used, as the state space holds the whole history the hazards depend on.
+#'
 #' @details
 #' HAL fits are experimental and require a `fit.hal()` function to be
 #' available on the search path. `hal_control` may contain `cut_time` (35),
@@ -225,7 +240,10 @@ fit_initial <- function(
     state_variables,
     processes = names(models),
     censoring = censoring,
-    columns = names(data)
+    columns = names(data),
+    treatment = if (!is.null(treatment_model)) {
+      all.vars(stats::as.formula(treatment_model)[[2]])
+    }
   )
 
   # Missing values would be dropped by the Cox fits but carried forward in
@@ -234,6 +252,7 @@ fit_initial <- function(
     "id",
     "time",
     unlist(lapply(models, function(model) all.vars(model$formula[[3]]))),
+    .state_variable_covariates(state_variables),
     if (!is.null(treatment_model)) all.vars(treatment_model)
   ))
   missing <- Filter(
@@ -447,7 +466,12 @@ fit_initial <- function(
   ))
   varnames <- union(
     setdiff(.model_variables(fit_types, at.risks), T.names),
-    c(T.processes, rule.processes, state.var.names)
+    c(
+      T.processes,
+      rule.processes,
+      state.var.names,
+      .state_variable_covariates(state_variables)
+    )
   )
   state.processes <- intersect(process.names, varnames)
   state.deltas <- process.deltas[match(state.processes, process.names)]

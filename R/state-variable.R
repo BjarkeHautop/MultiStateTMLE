@@ -8,7 +8,10 @@
 #' their `at_risk` conditions, and in the `when` condition of a target in
 #' [tmle_estimate()].
 #'
-#' @param start Number. The value of the variable before any event.
+#' @param start The value of the variable before any event: a number, or a
+#'   one-sided formula of baseline covariates, such as `~ charlson`, for a
+#'   value that differs between individuals. The formula can't use the
+#'   treatment of `treatment_model` in [fit_initial()].
 #' @param ... The rules of the variable, named by the process whose events
 #'   they apply to: a number, the value after an event of the process, or a
 #'   vectorised function of the value before the event that returns the
@@ -24,6 +27,11 @@
 #'
 #' # The number of stops, counted up to 3:
 #' state_variable(start = 0, stop = \(s) pmin(s + 1, 3))
+#'
+#' # A comorbidity score recorded at baseline, and again at each readmission,
+#' # where the readmissions are split by the score recorded at them
+#' # (readmission_0 and readmission_1, see Marks in fit_initial()):
+#' state_variable(start = ~ score, readmission_0 = 0, readmission_1 = 1)
 #'
 #' \donttest{
 #' # Treatment that is stopped and restarted, any number of times, with a
@@ -70,7 +78,18 @@
 #' }
 #' @export
 state_variable <- function(start, ...) {
-  checkmate::assert_number(start, finite = TRUE)
+  if (inherits(start, "formula")) {
+    if (length(start) != 2 || length(all.vars(start)) == 0) {
+      stop(
+        "A formula `start` must be one-sided and use baseline covariates, ",
+        "e.g. state_variable(start = ~ score, stop = 1).",
+        call. = FALSE
+      )
+    }
+  } else {
+    checkmate::assert_number(start, finite = TRUE)
+    start <- as.numeric(start)
+  }
   rules <- list(...)
   if (length(rules) == 0) {
     stop(
@@ -109,7 +128,7 @@ state_variable <- function(start, ...) {
     }
   }
   structure(
-    list(start = as.numeric(start), rules = rules),
+    list(start = start, rules = rules),
     class = "state_variable"
   )
 }
@@ -173,12 +192,13 @@ print.state_variable <- function(x, ...) {
 )
 
 # Check fit_initial()'s `state_variables` against the names of the
-# processes and the data columns.
+# processes, the data columns and the `treatment` variable.
 .check_state_variables <- function(
   state_variables,
   processes,
   censoring,
-  columns
+  columns,
+  treatment = character()
 ) {
   checkmate::assert_list(
     state_variables,
@@ -221,8 +241,64 @@ print.state_variable <- function(x, ...) {
         call. = FALSE
       )
     }
+    covariates <- .state_variable_covariates(state_variables[name])
+    unknown <- setdiff(covariates, columns)
+    if (length(unknown) > 0) {
+      stop(
+        what,
+        " starts at a value of ",
+        paste(unknown, collapse = ", "),
+        ", which are not baseline covariates in data.",
+        call. = FALSE
+      )
+    }
+    if (any(covariates %in% treatment)) {
+      stop(
+        what,
+        " starts at a value of the treatment ",
+        treatment,
+        ", which tmle_estimate() sets with `a`; use other covariates.",
+        call. = FALSE
+      )
+    }
   }
   invisible(state_variables)
+}
+
+# The baseline covariates used by the `start` formulas of `state_variables`.
+.state_variable_covariates <- function(state_variables) {
+  unique(unlist(
+    lapply(state_variables, function(variable) {
+      if (inherits(variable$start, "formula")) all.vars(variable$start)
+    }),
+    use.names = FALSE
+  ))
+}
+
+# The start value of state variable `variable` (named `name`) for each row
+# of `x`: its `start`, or the value of its `start` formula in the row.
+.start_values <- function(variable, name, x) {
+  if (is.numeric(variable$start)) {
+    return(rep(variable$start, nrow(x)))
+  }
+  value <- eval(variable$start[[2]], as.list(x), environment(variable$start))
+  if (is.logical(value)) {
+    value <- as.numeric(value)
+  }
+  if (is.numeric(value) && length(value) == 1) {
+    value <- rep(value, nrow(x))
+  }
+  if (
+    !is.numeric(value) || length(value) != nrow(x) || !all(is.finite(value))
+  ) {
+    stop(
+      "The start of the state variable ",
+      name,
+      " must give a finite number for each individual.",
+      call. = FALSE
+    )
+  }
+  as.numeric(value)
 }
 
 # The value of state variable `variable` (named `name`) after an event of
@@ -253,7 +329,8 @@ print.state_variable <- function(x, ...) {
 
 # Add to `x` (sorted by id and time, with `delta`) the value of each state
 # variable of `state_variables` before the event of each row, replaying the
-# events of each individual through the rules. `codes` are the delta codes
+# events of each individual through the rules from the individual's start
+# value. `codes` are the delta codes
 # of the processes, named by process. Adds the columns by reference, and
 # returns the values each variable takes up to time `tau`, named by
 # variable.
@@ -270,7 +347,8 @@ print.state_variable <- function(x, ...) {
     # The value after each event, from the value after the previous event
     # of the same individual.
     after <- rep(NA_real_, n)
-    current <- rep(variable$start, max(c(0, id.index)))
+    start <- .start_values(variable, name, x[first])
+    current <- start
     order.in.id <- stats::ave(events, id.index[events], FUN = seq_along)
     for (k in seq_len(max(c(0, order.in.id)))) {
       rows <- events[order.in.id == k]
@@ -292,11 +370,11 @@ print.state_variable <- function(x, ...) {
     }
     # The value before each row is the value after the last event before it.
     before <- c(NA_real_, after[-n])
-    before[first] <- variable$start
+    before[first] <- start
     before <- .locf(before)
     set(x, j = name, value = before)
     values[[name]] <- sort(unique(c(
-      variable$start,
+      start,
       after[events[x[["time"]][events] <= tau]]
     )))
   }

@@ -78,7 +78,7 @@
 }
 
 # Keep the states of `depend.matrix` that can be reached from the start (no
-# events, and each state variable at its start), or that are `observed`.
+# events, and each state variable at its start), or from those `observed`.
 # From a state, each of `processes` at risk in it (by `at.risks`) leads to
 # the state with its count one more (capped at `count.caps`) and the state
 # variables with a rule for it set by the rule. The variables in `free` (the
@@ -104,11 +104,20 @@
   grid <- unique(depend.matrix[, key.names, with = FALSE])
   grid.keys <- as.key(grid)
 
-  start <- as.list(stats::setNames(numeric(length(key.names)), key.names))
-  for (name in intersect(key.names, names(state_variables))) {
-    start[[name]] <- state_variables[[name]]$start
+  # A state variable starting at a covariate starts at the value of each
+  # individual, so the start states are those observed at time 0, which are
+  # in `observed`.
+  reached <- as.key(observed)
+  starts <- lapply(
+    state_variables[intersect(key.names, names(state_variables))],
+    `[[`,
+    "start"
+  )
+  if (all(vapply(starts, is.numeric, logical(1)))) {
+    start <- as.list(stats::setNames(numeric(length(key.names)), key.names))
+    start[names(starts)] <- starts
+    reached <- unique(c(as.key(start), reached))
   }
-  reached <- unique(c(as.key(start), as.key(observed)))
   frontier <- grid[grid.keys %in% reached]
   while (nrow(frontier) > 0) {
     next.keys <- character()

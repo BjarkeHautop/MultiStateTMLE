@@ -17,6 +17,67 @@ test_that("state_variable() checks its start and rules", {
   expect_error(state_variable(start = NA, a = 1))
   expect_output(print(variable), "State variable starting at 0")
   expect_output(print(variable), "after restart: function")
+
+  variable <- state_variable(start = ~score, readmission = 1)
+  expect_equal(variable$start, ~score)
+  expect_output(print(variable), "State variable starting at ~score")
+  expect_error(state_variable(start = y ~ score, a = 1), "one-sided")
+  expect_error(state_variable(start = ~1, a = 1), "one-sided")
+})
+
+# Whether an individual is at high risk: from the start if the biomarker is
+# positive, and after an illness. Without a covariate start, the same
+# variable needs a start of -1, meaning not yet updated, and a term that
+# falls back on the covariate.
+test_that("a state variable can start at a covariate", {
+  data <- fixture.data(60)
+  covariate <- fit_initial(
+    data,
+    models = list(
+      hazard_model(illness ~ biomarker, limit = 1),
+      death ~ biomarker + high,
+      censoring ~ biomarker
+    ),
+    tau = 1,
+    state_variables = list(
+      high = state_variable(start = ~ I(biomarker > 0), illness = 1)
+    )
+  )
+  fallback <- fit_initial(
+    data,
+    models = list(
+      hazard_model(illness ~ biomarker, limit = 1),
+      death ~ biomarker + I(ifelse(high < 0, biomarker > 0, high)),
+      censoring ~ biomarker
+    ),
+    tau = 1,
+    state_variables = list(high = state_variable(start = -1, illness = 1))
+  )
+
+  tmp <- covariate$tmp_long
+  expect_equal(tmp$high, ifelse(tmp$illness == 1, 1, tmp$biomarker > 0))
+  expect_equal(sort(unique(covariate$depend_matrix$high)), c(0, 1))
+  expect_equal(
+    unname(coef(covariate$cox_fits$death)),
+    unname(coef(fallback$cox_fits$death))
+  )
+  expect_equal(
+    tmle_estimate(covariate, risk(death))$estimate,
+    tmle_estimate(fallback, risk(death))$estimate
+  )
+  expect_equal(
+    tmle_estimate(
+      covariate,
+      risk(death),
+      scale_intensity(illness = 0.5)
+    )$estimate,
+    tmle_estimate(
+      fallback,
+      risk(death),
+      scale_intensity(illness = 0.5)
+    )$estimate
+  )
+  expect_output(print(covariate), "high: State variable starting at ~I")
 })
 
 test_that("a state variable gives the same estimate as the process it tracks", {
@@ -120,6 +181,20 @@ test_that("fit_initial() checks the state variables", {
     "censoring process"
   )
   expect_error(fit_with(list(state_variable(0, illness = 1))))
+  expect_error(
+    fit_with(list(ill = state_variable(~score, illness = 1))),
+    "score, which are not baseline covariates"
+  )
+  expect_error(
+    fit_initial(
+      fixture.data(40),
+      models = illness.death.models,
+      tau = 1,
+      treatment_model = treatment ~ biomarker,
+      state_variables = list(ill = state_variable(~treatment, illness = 1))
+    ),
+    "the treatment treatment"
+  )
   expect_error(
     fit_with(
       list(ill = state_variable(0, illness = \(s) "a")),

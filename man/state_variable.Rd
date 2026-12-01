@@ -7,7 +7,10 @@
 state_variable(start, ...)
 }
 \arguments{
-\item{start}{Number. The value of the variable before any event.}
+\item{start}{The value of the variable before any event: a number, or a
+one-sided formula of baseline covariates, such as \code{~ charlson}, for a
+value that differs between individuals. The formula can't use the
+treatment of \code{treatment_model} in \code{\link[=fit_initial]{fit_initial()}}.}
 
 \item{...}{The rules of the variable, named by the process whose events
 they apply to: a number, the value after an event of the process, or a
@@ -34,6 +37,11 @@ state_variable(start = 0, stop = 1, restart = 0)
 
 # The number of stops, counted up to 3:
 state_variable(start = 0, stop = \(s) pmin(s + 1, 3))
+
+# A comorbidity score recorded at baseline, and again at each readmission,
+# where the readmissions are split by the score recorded at them
+# (readmission_0 and readmission_1, see Marks in fit_initial()):
+state_variable(start = ~ score, readmission_0 = 0, readmission_1 = 1)
 
 \donttest{
 # Treatment that is stopped and restarted, any number of times, with a
