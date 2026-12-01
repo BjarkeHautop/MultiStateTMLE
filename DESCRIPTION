@@ -34,6 +34,7 @@ Suggests:
     testthat (>= 3.0.0),
     withr
 VignetteBuilder: quarto
+Config/Needs/website: frailtypack
 Remotes:
     BjarkeHautop/simevent
 LazyData: true
