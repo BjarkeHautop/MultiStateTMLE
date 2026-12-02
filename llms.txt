@@ -60,7 +60,7 @@ All contributions are welcome!
 ## Articles
 
 - [Getting Started with MultiStateTMLE](https://bjarkehautop.github.io/MultiStateTMLE/vignettes/MultiStateTMLE.llms.md)
-- [Hospital Readmissions and Death after Colorectal Cancer](https://bjarkehautop.github.io/MultiStateTMLE/vignettes/articles/readmission.llms.md)
+- [Case Study: Readmissions after Colorectal Cancer](https://bjarkehautop.github.io/MultiStateTMLE/vignettes/articles/readmission.llms.md)
 
 ## Reference
 

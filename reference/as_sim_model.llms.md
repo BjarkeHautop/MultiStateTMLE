@@ -21,9 +21,9 @@ as_sim_model(fit, data)
 
 ## Details
 
-Covariates are resampled from `data`, one row per individual. A process that a hazard depends on enters it as in the fit, through the terms of its number of jumps so far. A process that jumps at most once in the data (type `"one_jump"`) can jump at most once in the simulation too.
+Covariates are resampled from `data`, one row per individual. A process that a hazard depends on enters it as in the fit, through the terms of its number of jumps so far. A process that jumps at most once in the data (type `"one_jump"`) can jump at most once in the simulation too. Each of the fit’s `state_variables` becomes a `simevent::sim_mark()` that starts at its `start` and is set by its rules, so the simulated data has a column with its value after each event, which [`fit_initial()`](fit_initial.llms.md) ignores.
 
-Fits with an `at_risk` condition in a [`hazard_model()`](hazard_model.llms.md), with `event_time()` covariates, or with `state_variables`, are not supported.
+Fits with an `at_risk` condition in a [`hazard_model()`](hazard_model.llms.md), or with `event_time()` covariates, are not supported.
 
 ## Value
 

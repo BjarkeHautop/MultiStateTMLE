@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="quarto-1.11.9">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
-<title>Hospital Readmissions and Death after Colorectal Cancer – MultiStateTMLE 0.0.0.9000</title>
+<title>Case Study: Readmissions after Colorectal Cancer – MultiStateTMLE 0.0.0.9000</title>
 <style>
 /* Default styles provided by pandoc.
 ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
@@ -109,14 +109,14 @@ visitors who prefer it, before Quarto reads the stored choice.
     // No localStorage: keep Quarto's light default.
   }
 })();
-</script><meta property="og:title" content="Hospital Readmissions and Death after Colorectal Cancer – MultiStateTMLE 0.0.0.9000">
+</script><meta property="og:title" content="Case Study: Readmissions after Colorectal Cancer – MultiStateTMLE 0.0.0.9000">
 <meta property="og:description" content="Causal Inference for Multistate Event Processes via TMLE">
 <meta property="og:image" content="https://bjarkehautop.github.io/MultiStateTMLE/vignettes/articles/readmission_files/figure-html/intervention-plot-1.png">
 <meta property="og:site_name" content="MultiStateTMLE 0.0.0.9000">
 <meta property="og:image:alt" content="Estimated risk of death within 3 years plotted against the expected number of readmissions within 3 years, across interventions that scale the readmission hazard, with 95% confidence intervals. The risk of death increases with the number of readmissions.">
 <meta property="og:image:height" content="960">
 <meta property="og:image:width" content="1344">
-<meta name="twitter:title" content="Hospital Readmissions and Death after Colorectal Cancer – MultiStateTMLE 0.0.0.9000">
+<meta name="twitter:title" content="Case Study: Readmissions after Colorectal Cancer – MultiStateTMLE 0.0.0.9000">
 <meta name="twitter:description" content="Causal Inference for Multistate Event Processes via TMLE">
 <meta name="twitter:image" content="https://bjarkehautop.github.io/MultiStateTMLE/vignettes/articles/readmission_files/figure-html/intervention-plot-1.png">
 <meta name="twitter:card" content="summary">
@@ -320,7 +320,7 @@ visitors who prefer it, before Quarto reads the stored choice.
     <ul class="dropdown-menu" aria-labelledby="nav-menu-articles">
 <li>
     <a class="dropdown-item" href="../../vignettes/articles/readmission.html">
- <span class="dropdown-text">Hospital Readmissions and Death after Colorectal Cancer</span></a>
+ <span class="dropdown-text">Case Study: Readmissions after Colorectal Cancer</span></a>
   </li>  
     </ul>
 </li>
@@ -356,11 +356,17 @@ visitors who prefer it, before Quarto reads the stored choice.
   <li><a href="#re-running-the-analysis" id="toc-re-running-the-analysis" class="nav-link" data-scroll-target="#re-running-the-analysis">Re-running the Analysis</a></li>
   </ul>
 </li>
+  <li>
+<a href="#updating-the-charlson-index" id="toc-updating-the-charlson-index" class="nav-link" data-scroll-target="#updating-the-charlson-index">Updating the Charlson Index</a>
+  <ul class="collapse">
+<li><a href="#checking-by-simulation" id="toc-checking-by-simulation" class="nav-link" data-scroll-target="#checking-by-simulation">Checking by Simulation</a></li>
+  </ul>
+</li>
   </ul></nav>
 </div>
 <!-- main -->
 <main class="content" id="quarto-document-content" tabindex="-1"><header id="title-block-header" class="quarto-title-block default"><div class="quarto-title">
-<h1 class="title">Hospital Readmissions and Death after Colorectal Cancer</h1>
+<h1 class="title">Case Study: Readmissions after Colorectal Cancer</h1>
 </div>
 
 
@@ -384,8 +390,8 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p>This article analyses real data from start to finish. We fit hazard models to the readmissions and deaths of colorectal cancer patients and estimate how the risk of death would change with fewer readmissions. We then turn the fitted model into a simulation model, where the true answers are known, and check that the same analysis recovers them.</p>
-<p>The estimates below take a while to compute, so we run them in parallel on 4 local processes (see the Parallel computation section of <code><a class="quartodown-tip-ref" data-quartodown-tip="t1" href="../../reference/fit_initial.html">?fit_initial</a></code>):</p>
+<p>In this article we analyse the <code>readmission</code> data from the <a href="https://CRAN.R-project.org/package=frailtypack">frailtypack</a> package, on hospital readmissions and deaths after surgery for colorectal cancer.</p>
+<p>Some of the estimates are slow, so we compute them <a href="../../reference/fit_initial.html#parallel-computation">in parallel</a> on 4 local processes:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>mirai<span class="sc">::</span><span class="fu"><a href="https://mirai.r-lib.org/reference/daemons.html">daemons</a></span>(<span class="dv">4</span>)</span></code></pre></div>
@@ -393,7 +399,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 </div>
 </div>
 <section id="the-data" class="level1"><h1>The Data</h1>
-<p>The <code>readmission</code> data from the frailtypack package follows 403 patients after surgery for colorectal cancer. Patients can be readmitted to hospital any number of times, and follow-up ends at death or censoring. Each row is a gap between two events, with time in days:</p>
+<p>The data contains 403 patients. A patient can be readmitted to hospital any number of times and is followed until death or censoring. Each row covers the time between two consecutive events, measured in days:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">data</span>(readmission, <span class="at">package =</span> <span class="st">"frailtypack"</span>)</span>
@@ -408,7 +414,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p><code>event</code> is 1 if the gap ends with a readmission, and <code>death</code> is 1 if it ends with death. We convert the data to the format of <code><a class="quartodown-tip-ref" data-quartodown-tip="t1" href="../../reference/fit_initial.html">fit_initial</a>()</code>, with one row per event, and measure time in years:</p>
+<p>A row ends with a readmission if <code>event</code> is 1 and with death if <code>death</code> is 1. <code><a class="quartodown-tip-ref" data-quartodown-tip="t1" href="../../reference/fit_initial.html">fit_initial</a>()</code> expects one row per event, so we reshape the data and switch to years as the time scale:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb4"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>raw <span class="ot">&lt;-</span> readmission[<span class="fu">order</span>(readmission<span class="sc">$</span>id, readmission<span class="sc">$</span>t.start), ]</span>
@@ -429,7 +435,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p>We use the baseline covariates from each patient’s first row, coded as 0/1 indicators: whether the patient received chemotherapy (<code>chemo</code>), sex (<code>female</code>), the Dukes tumour stage (<code>dukes_c</code> and <code>dukes_d</code>, with stage A–B as reference) and whether the Charlson comorbidity index is above 0 (<code>charlson</code>):</p>
+<p>As baseline covariates we take each patient’s values in their first row, coded as 0/1 indicators: chemotherapy (<code>chemo</code>), sex (<code>female</code>), Dukes tumour stage C or D (<code>dukes_c</code> and <code>dukes_d</code>, with stages A–B as reference), and a Charlson comorbidity index above 0 (<code>charlson</code>):</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb5"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>first <span class="ot">&lt;-</span> raw[<span class="sc">!</span><span class="fu">duplicated</span>(raw<span class="sc">$</span>id), ]</span>
@@ -468,11 +474,11 @@ visitors who prefer it, before Quarto reads the stored choice.
 </div>
 </div>
 <div class="callout-body-container callout-body">
-<p>The Charlson index is recorded again at each readmission and changes during follow-up for 96 patients. To keep the example simple, we only use its value at the start of follow-up. The updated values could be used by splitting the readmissions by the index recorded at them, and tracking the current index with a <code><a class="quartodown-tip-ref" data-quartodown-tip="t10" href="../../reference/state_variable.html">state_variable</a>()</code> that starts at the baseline value (see the Marks section of <code><a class="quartodown-tip-ref" data-quartodown-tip="t1" href="../../reference/fit_initial.html">?fit_initial</a></code>).</p>
+<p>The Charlson index is recorded again at every readmission, and for 96 patients it changes during follow-up. For now we only use the value at the start of follow-up. The updated values come in at the end, in <a href="#updating-the-charlson-index">Updating the Charlson Index</a>.</p>
 </div>
 </div>
 </section><section id="fitting-the-hazards" class="level1"><h1>Fitting the Hazards</h1>
-<p>We model the readmission and death hazards with the baseline covariates and the number of earlier readmissions. A plain <code>readmission</code> term is not allowed for a recurrent event, since the hazards are computed in a finite state space (see the Counts section of <code><a class="quartodown-tip-ref" data-quartodown-tip="t1" href="../../reference/fit_initial.html">?fit_initial</a></code>). We therefore use <code>pmin(readmission, 2)</code>, which distinguishes 0, 1, and 2 or more readmissions. The time horizon is 3 years:</p>
+<p>Both the readmission and the death hazard depend on the baseline covariates and on how many times the patient has already been readmitted. We can’t use the count <code>readmission</code> directly, because readmission can happen any number of times and the hazards are computed on a <a href="../../reference/fit_initial.html#counts">finite state space</a>. Instead we use <code>pmin(readmission, 2)</code>, which separates 0, 1, and 2 or more earlier readmissions. We look 3 years ahead:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb6"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>models <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
@@ -511,7 +517,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p>The <code>treatment_model</code> is a logistic regression for chemotherapy, which we need later to estimate the effect of chemotherapy. The Cox fits show that each earlier readmission (up to 2) roughly doubles both the readmission and the death hazard:</p>
+<p>The <code>treatment_model</code>, a logistic regression for chemotherapy, is needed later when we look at the effect of chemotherapy. In the Cox fits, each earlier readmission (counting up to 2) roughly doubles both the readmission and the death hazard:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb7"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="fu">exp</span>(<span class="fu">coef</span>(fit<span class="sc">$</span>cox_fits<span class="sc">$</span>readmission))</span>
@@ -528,7 +534,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 </div>
 </div>
 </section><section id="fewer-readmissions" class="level1"><h1>Fewer Readmissions</h1>
-<p>Without intervention, the estimated risk of death within 3 years is:</p>
+<p>With no intervention, the estimated 3-year risk of death is:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb8"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>observed <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t2" href="../../reference/tmle_estimate.html">tmle_estimate</a></span>(fit, <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t3" href="../../reference/target-parameters.html">risk</a></span>(death))</span>
@@ -544,7 +550,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p>For a recurrent event such as readmission, <code><a class="quartodown-tip-ref" data-quartodown-tip="t3" href="../../reference/target-parameters.html">risk</a>()</code> gives the expected number of events by <code>tau</code>:</p>
+<p>For a recurrent event like readmission, <code><a class="quartodown-tip-ref" data-quartodown-tip="t3" href="../../reference/target-parameters.html">risk</a>()</code> instead gives the expected number of events by <code>tau</code>:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb9"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>observed_readmissions <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t2" href="../../reference/tmle_estimate.html">tmle_estimate</a></span>(fit, <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t3" href="../../reference/target-parameters.html">risk</a></span>(readmission))</span>
@@ -554,7 +560,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p>Suppose better follow-up care halved the readmission hazard. The risk of death would then be:</p>
+<p>Now suppose better follow-up care cut the readmission hazard in half. The risk of death would then be:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb10"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>halved <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t2" href="../../reference/tmle_estimate.html">tmle_estimate</a></span>(fit, <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t3" href="../../reference/target-parameters.html">risk</a></span>(death), <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t4" href="../../reference/interventions.html">scale_intensity</a></span>(<span class="at">readmission =</span> <span class="fl">0.5</span>))</span>
@@ -570,9 +576,9 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p>Here the initial estimate was not on target, and one targeting step was taken.</p>
+<p>This time the initial estimate was off target, so one targeting step was needed.</p>
 <section id="the-intervention-curve" class="level2"><h2 class="anchored" data-anchor-id="the-intervention-curve">The Intervention Curve</h2>
-<p><code><a class="quartodown-tip-ref" data-quartodown-tip="t5" href="../../reference/intervention_curve.html">intervention_curve</a>()</code> traces the expected number of readmissions and the risk of death as the readmission hazard is scaled by factors from 0 (no readmissions) to 1 (as observed):</p>
+<p><code><a class="quartodown-tip-ref" data-quartodown-tip="t5" href="../../reference/intervention_curve.html">intervention_curve</a>()</code> shows how the expected number of readmissions and the risk of death change as we scale the readmission hazard by factors from 0 (no readmissions at all) to 1 (no intervention):</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb11"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>curve <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t5" href="../../reference/intervention_curve.html">intervention_curve</a></span>(</span>
@@ -635,7 +641,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 </div>
 </div>
 </div>
-<p>Preventing all readmissions would lower the risk of death from 0.265 to 0.149.</p>
+<p>If all readmissions could be prevented, the risk of death would fall from 0.265 to 0.149.</p>
 <div class="callout callout-style-default callout-warning callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
@@ -646,11 +652,11 @@ visitors who prefer it, before Quarto reads the stored choice.
 </div>
 </div>
 <div class="callout-body-container callout-body">
-<p>Factors above 1 are possible, but since each readmission raises the hazard of the next, the expected number of readmissions grows quickly with the factor. Estimates far outside the observed data are then imprecise, so we keep to factors of at most 1.</p>
+<p>Factors above 1 are allowed too. But each readmission increases the hazard of the next, so the expected number of readmissions grows fast with the factor, and estimates that far from the observed data are imprecise. We therefore stop at 1.</p>
 </div>
 </div>
 </section><section id="calibrating-to-fewer-readmissions" class="level2"><h2 class="anchored" data-anchor-id="calibrating-to-fewer-readmissions">Calibrating to Fewer Readmissions</h2>
-<p>A halved hazard does not say how many readmissions are prevented. With <code><a class="quartodown-tip-ref" data-quartodown-tip="t6" href="../../reference/interventions.html">calibrate</a>()</code>, we instead ask what happens if readmissions were 20% fewer:</p>
+<p>Halving the hazard doesn’t tell us how many readmissions are avoided. With <code><a class="quartodown-tip-ref" data-quartodown-tip="t6" href="../../reference/interventions.html">calibrate</a>()</code> we can set the target directly and ask what happens if there were 20% fewer readmissions:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb13"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>calibrated <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t2" href="../../reference/tmle_estimate.html">tmle_estimate</a></span>(</span>
@@ -674,9 +680,9 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p>This requires scaling the readmission hazard by 0.87, and lowers the risk of death by 2.1 percentage points.</p>
+<p>To get there, the readmission hazard has to be scaled by 0.87, and the risk of death falls by 2.1 percentage points.</p>
 </section></section><section id="chemotherapy-and-readmissions" class="level1"><h1>Chemotherapy and Readmissions</h1>
-<p>Patients who received chemotherapy are readmitted less often, but have a higher death hazard given their covariates. How much of the effect of chemotherapy on death goes through readmissions? We estimate the risk of death if everyone, or no one, received chemotherapy, and if everyone received chemotherapy but had the readmission rate of untreated patients:</p>
+<p>Patients who got chemotherapy are readmitted less often, yet their death hazard is higher given their covariates. How much of the effect of chemotherapy on death runs through readmissions? To find out, we estimate the risk of death in three scenarios: everyone gets chemotherapy, no one does, and everyone gets it but is readmitted at the rate of untreated patients:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb14"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a>treated <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t2" href="../../reference/tmle_estimate.html">tmle_estimate</a></span>(fit, <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t3" href="../../reference/target-parameters.html">risk</a></span>(death), <span class="at">a =</span> <span class="dv">1</span>)</span>
@@ -703,7 +709,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p>Giving treated patients the readmission rate of untreated patients requires multiplying their readmission hazard by 1.41. <code><a class="quartodown-tip-ref" data-quartodown-tip="t8" href="../../reference/calibrated_contrasts.html">calibrated_contrasts</a>()</code> splits the total effect into the part mediated through readmissions and the remaining part:</p>
+<p>To give treated patients the same readmission rate as untreated patients, their readmission hazard has to be multiplied by 1.41. <code><a class="quartodown-tip-ref" data-quartodown-tip="t8" href="../../reference/calibrated_contrasts.html">calibrated_contrasts</a>()</code> then splits the total effect into the part that goes through readmissions and the rest:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb15"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>contrasts <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t8" href="../../reference/calibrated_contrasts.html">calibrated_contrasts</a></span>(treated, untreated, treated_calibrated)</span>
@@ -718,7 +724,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p>Chemotherapy is estimated to raise the risk of death by 8.9 percentage points. Through fewer readmissions it lowers the risk by 4.5 points, so the increase comes from the remaining, calibrated, part.</p>
+<p>We estimate that chemotherapy increases the risk of death by 8.9 percentage points. The drop in readmissions lowers the risk by 4.5 points, so the increase comes from the part of the effect that doesn’t go through readmissions.</p>
 <div class="callout callout-style-default callout-warning callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
@@ -729,11 +735,11 @@ visitors who prefer it, before Quarto reads the stored choice.
 </div>
 </div>
 <div class="callout-body-container callout-body">
-<p>Chemotherapy was not randomised. The estimates are causal effects only if the covariates in the treatment and hazard models account for all reasons why patients were and were not given chemotherapy. A higher risk of death among treated patients may well reflect confounding by indication, such as chemotherapy being given to patients with a worse prognosis within each Dukes stage.</p>
+<p>Chemotherapy was not randomised, so these are causal effects only if the covariates in the treatment and hazard models capture every reason why some patients got chemotherapy and others didn’t. The higher risk of death among treated patients could well be confounding by indication, for example if, within each Dukes stage, chemotherapy went to the patients with the worst prognosis.</p>
 </div>
 </div>
 </section><section id="checking-the-analysis-by-simulation" class="level1"><h1>Checking the Analysis by Simulation</h1>
-<p>How far can we trust these estimates with 403 patients? On real data the true values are unknown, but we can make a simulation model from the fitted hazards and check the analysis there. <code><a class="quartodown-tip-ref" data-quartodown-tip="t9" href="../../reference/as_sim_model.html">as_sim_model</a>()</code> turns the Cox fits into a <a href="https://github.com/BjarkeHautop/simevent">simevent</a> model, which resamples the covariates of the patients and simulates readmissions, deaths and censoring from the fitted hazards:</p>
+<p>With only 403 patients, how much can we trust these estimates? The real data can’t tell us, since the true values are unknown. Instead we build a simulation model from the fitted hazards and check the analysis there. <code><a class="quartodown-tip-ref" data-quartodown-tip="t9" href="../../reference/as_sim_model.html">as_sim_model</a>()</code> turns the Cox fits into a <a href="https://github.com/BjarkeHautop/simevent">simevent</a> model that resamples the patients’ covariates and simulates readmissions, deaths and censoring from the fitted hazards:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb16"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a>sim_readm <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t9" href="../../reference/as_sim_model.html">as_sim_model</a></span>(fit, readm)</span>
@@ -761,7 +767,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 </div>
 </div>
 <section id="the-true-values" class="level2"><h2 class="anchored" data-anchor-id="the-true-values">The True Values</h2>
-<p>In this model, the true values of the estimands above can be computed by simulating a large number of patients without censoring. The function below returns the expected number of readmissions and the risk of death within 3 years, under an intervention given in simevent’s <code>intervene</code> argument, where a factor on a process scales its hazard, and a value of a covariate sets it for everyone:</p>
+<p>In the simulation model we can get the true values of the estimands by simulating a large number of patients without censoring. The function below returns the true expected number of readmissions and risk of death within 3 years under a given intervention. The intervention is passed on to simevent’s <code>intervene</code> argument: a factor on a process scales its hazard, and a value for a covariate sets that covariate for everyone:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb17"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a>true_values <span class="ot">&lt;-</span> <span class="cf">function</span>(intervene, <span class="at">n =</span> <span class="fl">5e4</span>) {</span>
@@ -785,8 +791,8 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p>The expected number of readmissions and the risk of death match the estimates from the real data, 1.075 and 0.265, as they should, since the simulation model is the fitted model.</p>
-<p>The calibrated intervention needs the factor on the readmission hazard that gives 20% fewer readmissions, which we find with <code>uniroot()</code>:</p>
+<p>These agree with the estimates from the real data, 1.075 and 0.265. That is to be expected, since the simulation model is just the fitted model.</p>
+<p>For the calibrated intervention we need the factor on the readmission hazard that leads to 20% fewer readmissions. We find it with <code>uniroot()</code>:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb18"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a>true_alpha <span class="ot">&lt;-</span> <span class="fu">uniroot</span>(</span>
@@ -803,7 +809,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 </div>
 </div>
 </section><section id="re-running-the-analysis" class="level2"><h2 class="anchored" data-anchor-id="re-running-the-analysis">Re-running the Analysis</h2>
-<p>We simulate one new dataset of 403 patients, with censoring, and repeat the analysis. A simulated patient still alive at the end of the fitted baseline hazards gets the event <code>max_cens</code>, which we count as censoring:</p>
+<p>Next we simulate a new dataset of 403 patients, this time with censoring, and run the analysis again. Simulated patients who are still alive when the fitted baseline hazards end get the event <code>max_cens</code>, which we treat as censoring:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb19"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">simulate_events</span>(sim_readm, <span class="at">n =</span> <span class="dv">403</span>, <span class="at">seed =</span> <span class="dv">2</span>)</span>
@@ -834,7 +840,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p>The simulated data has the format of <code>readm</code>, so the models are fitted as before:</p>
+<p>The simulated data has the same format as <code>readm</code>, so we fit the models just as before:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb20"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a>sim_fit <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t1" href="../../reference/fit_initial.html">fit_initial</a></span>(sim, <span class="at">models =</span> models, <span class="at">tau =</span> <span class="dv">3</span>)</span>
@@ -860,7 +866,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p>Each estimate is compared with the true risk of death under the same intervention:</p>
+<p>We then compare each estimate with the true risk of death under the same intervention:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb21"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a>check <span class="ot">&lt;-</span> <span class="fu">do.call</span>(rbind, <span class="fu">lapply</span>(sim_estimates, <span class="cf">function</span>(est) {</span>
@@ -884,7 +890,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p>A single simulated dataset only shows that the estimates land close to the truth. To estimate the coverage of the confidence intervals, repeat the last two chunks for many seeds and count how often <code>covered</code> is <code>TRUE</code>.</p>
+<p>One simulated dataset can only show that the estimates are close to the truth. To estimate the coverage of the confidence intervals, rerun the last two chunks with many different seeds and count how often <code>covered</code> is <code>TRUE</code>.</p>
 <div class="callout callout-style-default callout-tip callout-titled">
 <div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-4-contents" aria-controls="callout-4" aria-expanded="false" aria-label="Toggle callout">
 <div class="callout-icon-container">
@@ -897,7 +903,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 </div>
 <div id="callout-4" class="callout-4-contents callout-collapse collapse">
 <div class="callout-body-container callout-body">
-<p>The true contrasts are found as in <code><a href="../../vignettes/MultiStateTMLE.html">vignette("MultiStateTMLE")</a></code>: each arm is simulated with chemotherapy set for everyone, and for the calibrated arm we search for the factor on the readmission hazard that gives treated patients the expected number of readmissions of untreated patients:</p>
+<p>We find the true contrasts as in <a href="../MultiStateTMLE.html#explaining-a-treatment-effect">Getting Started</a>. Each arm is simulated with chemotherapy set for everyone, and for the calibrated arm we search for the factor on the readmission hazard that gives treated patients the same expected number of readmissions as untreated patients:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb22"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a>sim_trial_fit <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t1" href="../../reference/fit_initial.html">fit_initial</a></span>(</span>
@@ -944,8 +950,181 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
-<p>All intervals cover the true values. The contrasts are estimated less precisely than the risks, since each compares two arms of about 200 patients.</p>
+<p>All intervals cover the true values. The contrasts are less precise than the risks, as each one compares two arms of about 200 patients.</p>
 </div>
+</div>
+</div>
+</section></section><section id="updating-the-charlson-index" class="level1"><h1>Updating the Charlson Index</h1>
+<p>So far the hazards have used the Charlson index at the start of follow-up. The index is recorded again at every readmission, so it can only change then. To let the hazards use the current index, we split readmissions by the index recorded at them: <code>readmission_0</code> when it is 0 and <code>readmission_1</code> when it is above 0. In the data, the index recorded at a readmission is in the row after it:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold">
+<div class="sourceCode cell-code" id="cb23"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a>next_charlson <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="fu">as.character</span>(raw<span class="sc">$</span>charlson)[<span class="sc">-</span><span class="dv">1</span>], <span class="cn">NA</span>)</span>
+<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a>readmitted <span class="ot">&lt;-</span> events<span class="sc">$</span>event <span class="sc">==</span> <span class="st">"readmission"</span></span>
+<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a>split_event <span class="ot">&lt;-</span> <span class="fu">as.character</span>(events<span class="sc">$</span>event)</span>
+<span id="cb23-4"><a href="#cb23-4" aria-hidden="true" tabindex="-1"></a>split_event[readmitted] <span class="ot">&lt;-</span> <span class="fu">ifelse</span>(</span>
+<span id="cb23-5"><a href="#cb23-5" aria-hidden="true" tabindex="-1"></a>  next_charlson[readmitted] <span class="sc">==</span> <span class="st">"0"</span>,</span>
+<span id="cb23-6"><a href="#cb23-6" aria-hidden="true" tabindex="-1"></a>  <span class="st">"readmission_0"</span>,</span>
+<span id="cb23-7"><a href="#cb23-7" aria-hidden="true" tabindex="-1"></a>  <span class="st">"readmission_1"</span></span>
+<span id="cb23-8"><a href="#cb23-8" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb23-9"><a href="#cb23-9" aria-hidden="true" tabindex="-1"></a>split_events <span class="ot">&lt;-</span> events</span>
+<span id="cb23-10"><a href="#cb23-10" aria-hidden="true" tabindex="-1"></a>split_events<span class="sc">$</span>event <span class="ot">&lt;-</span> <span class="fu">factor</span>(</span>
+<span id="cb23-11"><a href="#cb23-11" aria-hidden="true" tabindex="-1"></a>  split_event,</span>
+<span id="cb23-12"><a href="#cb23-12" aria-hidden="true" tabindex="-1"></a>  <span class="at">levels =</span> <span class="fu">c</span>(<span class="st">"readmission_0"</span>, <span class="st">"readmission_1"</span>, <span class="st">"death"</span>, <span class="st">"censoring"</span>)</span>
+<span id="cb23-13"><a href="#cb23-13" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb23-14"><a href="#cb23-14" aria-hidden="true" tabindex="-1"></a>readm_split <span class="ot">&lt;-</span> <span class="fu">merge</span>(split_events, covariates, <span class="at">by =</span> <span class="st">"id"</span>)</span>
+<span id="cb23-15"><a href="#cb23-15" aria-hidden="true" tabindex="-1"></a><span class="fu">table</span>(readm_split<span class="sc">$</span>event)</span>
+<span id="cb23-16"><a href="#cb23-16" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb23-17"><a href="#cb23-17" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt; readmission_0 readmission_1         death     censoring </span></span>
+<span id="cb23-18"><a href="#cb23-18" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;           291           167           109           294</span></span></code></pre></div>
+<button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
+</div>
+</div>
+<p>Two <code><a class="quartodown-tip-ref" data-quartodown-tip="t10" href="../../reference/state_variable.html">state_variable</a>()</code>s give the hazards what they need. <code>charlson_now</code> is the current index: it starts at the baseline <code>charlson</code>, and each readmission sets it to the index recorded there. <code>readmissions</code> counts readmissions of both kinds up to 2, and takes the place of <code>pmin(readmission, 2)</code>:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold">
+<div class="sourceCode cell-code" id="cb24"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a>split_variables <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
+<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">charlson_now =</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t10" href="../../reference/state_variable.html">state_variable</a></span>(</span>
+<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a>    <span class="at">start =</span> <span class="sc">~</span> charlson,</span>
+<span id="cb24-4"><a href="#cb24-4" aria-hidden="true" tabindex="-1"></a>    <span class="at">readmission_0 =</span> <span class="dv">0</span>,</span>
+<span id="cb24-5"><a href="#cb24-5" aria-hidden="true" tabindex="-1"></a>    <span class="at">readmission_1 =</span> <span class="dv">1</span></span>
+<span id="cb24-6"><a href="#cb24-6" aria-hidden="true" tabindex="-1"></a>  ),</span>
+<span id="cb24-7"><a href="#cb24-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">readmissions =</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t10" href="../../reference/state_variable.html">state_variable</a></span>(</span>
+<span id="cb24-8"><a href="#cb24-8" aria-hidden="true" tabindex="-1"></a>    <span class="at">start =</span> <span class="dv">0</span>,</span>
+<span id="cb24-9"><a href="#cb24-9" aria-hidden="true" tabindex="-1"></a>    <span class="at">readmission_0 =</span> \(s) <span class="fu">pmin</span>(s <span class="sc">+</span> <span class="dv">1</span>, <span class="dv">2</span>),</span>
+<span id="cb24-10"><a href="#cb24-10" aria-hidden="true" tabindex="-1"></a>    <span class="at">readmission_1 =</span> \(s) <span class="fu">pmin</span>(s <span class="sc">+</span> <span class="dv">1</span>, <span class="dv">2</span>)</span>
+<span id="cb24-11"><a href="#cb24-11" aria-hidden="true" tabindex="-1"></a>  )</span>
+<span id="cb24-12"><a href="#cb24-12" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb24-13"><a href="#cb24-13" aria-hidden="true" tabindex="-1"></a>hazard <span class="ot">&lt;-</span> <span class="er">~</span> chemo <span class="sc">+</span> female <span class="sc">+</span> dukes_c <span class="sc">+</span> dukes_d <span class="sc">+</span> charlson_now <span class="sc">+</span> readmissions</span>
+<span id="cb24-14"><a href="#cb24-14" aria-hidden="true" tabindex="-1"></a>split_models <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
+<span id="cb24-15"><a href="#cb24-15" aria-hidden="true" tabindex="-1"></a>  <span class="fu">update</span>(hazard, readmission_0 <span class="sc">~</span> .),</span>
+<span id="cb24-16"><a href="#cb24-16" aria-hidden="true" tabindex="-1"></a>  <span class="fu">update</span>(hazard, readmission_1 <span class="sc">~</span> .),</span>
+<span id="cb24-17"><a href="#cb24-17" aria-hidden="true" tabindex="-1"></a>  <span class="fu">update</span>(hazard, death <span class="sc">~</span> .),</span>
+<span id="cb24-18"><a href="#cb24-18" aria-hidden="true" tabindex="-1"></a>  censoring <span class="sc">~</span> chemo <span class="sc">+</span> dukes_c <span class="sc">+</span> dukes_d</span>
+<span id="cb24-19"><a href="#cb24-19" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb24-20"><a href="#cb24-20" aria-hidden="true" tabindex="-1"></a>split_fit <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t1" href="../../reference/fit_initial.html">fit_initial</a></span>(</span>
+<span id="cb24-21"><a href="#cb24-21" aria-hidden="true" tabindex="-1"></a>  readm_split,</span>
+<span id="cb24-22"><a href="#cb24-22" aria-hidden="true" tabindex="-1"></a>  <span class="at">models =</span> split_models,</span>
+<span id="cb24-23"><a href="#cb24-23" aria-hidden="true" tabindex="-1"></a>  <span class="at">tau =</span> <span class="dv">3</span>,</span>
+<span id="cb24-24"><a href="#cb24-24" aria-hidden="true" tabindex="-1"></a>  <span class="at">state_variables =</span> split_variables</span>
+<span id="cb24-25"><a href="#cb24-25" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb24-26"><a href="#cb24-26" aria-hidden="true" tabindex="-1"></a><span class="fu">exp</span>(<span class="fu">coef</span>(split_fit<span class="sc">$</span>cox_fits<span class="sc">$</span>death))</span>
+<span id="cb24-27"><a href="#cb24-27" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;        chemo       female      dukes_c      dukes_d charlson_now readmissions </span></span>
+<span id="cb24-28"><a href="#cb24-28" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;    2.4717807    0.8472292    2.7996448   11.4623332    4.7233823    2.2224474</span></span></code></pre></div>
+<button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
+</div>
+</div>
+<p>The current index predicts death much more strongly than the baseline index did. Halving the readmission hazard now means halving the hazards of both kinds of readmission:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold">
+<div class="sourceCode cell-code" id="cb25"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a>split_observed <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t2" href="../../reference/tmle_estimate.html">tmle_estimate</a></span>(split_fit, <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t3" href="../../reference/target-parameters.html">risk</a></span>(death))</span>
+<span id="cb25-2"><a href="#cb25-2" aria-hidden="true" tabindex="-1"></a>split_halved <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t2" href="../../reference/tmle_estimate.html">tmle_estimate</a></span>(</span>
+<span id="cb25-3"><a href="#cb25-3" aria-hidden="true" tabindex="-1"></a>  split_fit,</span>
+<span id="cb25-4"><a href="#cb25-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t3" href="../../reference/target-parameters.html">risk</a></span>(death),</span>
+<span id="cb25-5"><a href="#cb25-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t4" href="../../reference/interventions.html">scale_intensity</a></span>(<span class="at">readmission_0 =</span> <span class="fl">0.5</span>, <span class="at">readmission_1 =</span> <span class="fl">0.5</span>)</span>
+<span id="cb25-6"><a href="#cb25-6" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb25-7"><a href="#cb25-7" aria-hidden="true" tabindex="-1"></a><span class="fu">rbind</span>(</span>
+<span id="cb25-8"><a href="#cb25-8" aria-hidden="true" tabindex="-1"></a>  split_observed<span class="sc">$</span>estimate,</span>
+<span id="cb25-9"><a href="#cb25-9" aria-hidden="true" tabindex="-1"></a>  split_halved<span class="sc">$</span>estimate</span>
+<span id="cb25-10"><a href="#cb25-10" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb25-11"><a href="#cb25-11" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;    target  estimate         se     lower    upper</span></span>
+<span id="cb25-12"><a href="#cb25-12" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;    &lt;char&gt;     &lt;num&gt;      &lt;num&gt;     &lt;num&gt;    &lt;num&gt;</span></span>
+<span id="cb25-13"><a href="#cb25-13" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt; 1:  death 0.2663451 0.02270342 0.2218472 0.310843</span></span>
+<span id="cb25-14"><a href="#cb25-14" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt; 2:  death 0.2043979 0.02222036 0.1608468 0.247949</span></span></code></pre></div>
+<button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
+</div>
+</div>
+<p>With fewer readmissions, patients more often keep their baseline index, so halving the readmission hazard also changes the risk of death through the index. The model with the baseline index misses this path. Here the risk of death falls from 0.266 to 0.204, compared with 0.265 to 0.208 in that model.</p>
+<section id="checking-by-simulation" class="level2"><h2 class="anchored" data-anchor-id="checking-by-simulation">Checking by Simulation</h2>
+<p><code><a class="quartodown-tip-ref" data-quartodown-tip="t9" href="../../reference/as_sim_model.html">as_sim_model</a>()</code> turns each state variable into a simevent <code>sim_mark()</code> with the same start and update rules, so we can check this model just as before:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold">
+<div class="sourceCode cell-code" id="cb26"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb26-1"><a href="#cb26-1" aria-hidden="true" tabindex="-1"></a>sim_split <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t9" href="../../reference/as_sim_model.html">as_sim_model</a></span>(split_fit, readm_split)</span>
+<span id="cb26-2"><a href="#cb26-2" aria-hidden="true" tabindex="-1"></a>sim_split</span>
+<span id="cb26-3"><a href="#cb26-3" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt; &lt;sim_model&gt;</span></span>
+<span id="cb26-4"><a href="#cb26-4" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;   7 covariate(s): chemo, female, dukes_c, dukes_d, charlson, charlson_now, readmissions</span></span>
+<span id="cb26-5"><a href="#cb26-5" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;   4 process(es): readmission_0, readmission_1, death, censoring</span></span>
+<span id="cb26-6"><a href="#cb26-6" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;   21 effect(s):</span></span>
+<span id="cb26-7"><a href="#cb26-7" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     readmission_0 ~ -0.2312542 * chemo</span></span>
+<span id="cb26-8"><a href="#cb26-8" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     readmission_0 ~ -0.4576288 * female</span></span>
+<span id="cb26-9"><a href="#cb26-9" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     readmission_0 ~ 0.08458776 * dukes_c</span></span>
+<span id="cb26-10"><a href="#cb26-10" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     readmission_0 ~ 0.2009621 * dukes_d</span></span>
+<span id="cb26-11"><a href="#cb26-11" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     readmission_0 ~ 0.2128149 * charlson_now</span></span>
+<span id="cb26-12"><a href="#cb26-12" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     readmission_0 ~ 0.788936 * readmissions</span></span>
+<span id="cb26-13"><a href="#cb26-13" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     readmission_1 ~ -0.1224507 * chemo</span></span>
+<span id="cb26-14"><a href="#cb26-14" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     readmission_1 ~ -0.3943379 * female</span></span>
+<span id="cb26-15"><a href="#cb26-15" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     readmission_1 ~ 0.5451954 * dukes_c</span></span>
+<span id="cb26-16"><a href="#cb26-16" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     readmission_1 ~ 1.924369 * dukes_d</span></span>
+<span id="cb26-17"><a href="#cb26-17" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     readmission_1 ~ 1.180017 * charlson_now</span></span>
+<span id="cb26-18"><a href="#cb26-18" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     readmission_1 ~ 0.8499421 * readmissions</span></span>
+<span id="cb26-19"><a href="#cb26-19" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     death ~ 0.9049388 * chemo</span></span>
+<span id="cb26-20"><a href="#cb26-20" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     death ~ -0.1657841 * female</span></span>
+<span id="cb26-21"><a href="#cb26-21" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     death ~ 1.029493 * dukes_c</span></span>
+<span id="cb26-22"><a href="#cb26-22" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     death ~ 2.439066 * dukes_d</span></span>
+<span id="cb26-23"><a href="#cb26-23" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     death ~ 1.552525 * charlson_now</span></span>
+<span id="cb26-24"><a href="#cb26-24" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     death ~ 0.798609 * readmissions</span></span>
+<span id="cb26-25"><a href="#cb26-25" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     censoring ~ 0.3118315 * chemo</span></span>
+<span id="cb26-26"><a href="#cb26-26" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     censoring ~ 0.003333736 * dukes_c</span></span>
+<span id="cb26-27"><a href="#cb26-27" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;     censoring ~ 0.4761185 * dukes_d</span></span>
+<span id="cb26-28"><a href="#cb26-28" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb26-29"><a href="#cb26-29" aria-hidden="true" tabindex="-1"></a>split_truth <span class="ot">&lt;-</span> <span class="cf">function</span>(intervene) {</span>
+<span id="cb26-30"><a href="#cb26-30" aria-hidden="true" tabindex="-1"></a>  sim <span class="ot">&lt;-</span> <span class="fu">simulate_events</span>(</span>
+<span id="cb26-31"><a href="#cb26-31" aria-hidden="true" tabindex="-1"></a>    sim_split,</span>
+<span id="cb26-32"><a href="#cb26-32" aria-hidden="true" tabindex="-1"></a>    <span class="at">n =</span> <span class="fl">5e4</span>,</span>
+<span id="cb26-33"><a href="#cb26-33" aria-hidden="true" tabindex="-1"></a>    <span class="at">cens =</span> <span class="dv">0</span>,</span>
+<span id="cb26-34"><a href="#cb26-34" aria-hidden="true" tabindex="-1"></a>    <span class="at">intervene =</span> intervene,</span>
+<span id="cb26-35"><a href="#cb26-35" aria-hidden="true" tabindex="-1"></a>    <span class="at">seed =</span> <span class="dv">1</span></span>
+<span id="cb26-36"><a href="#cb26-36" aria-hidden="true" tabindex="-1"></a>  )</span>
+<span id="cb26-37"><a href="#cb26-37" aria-hidden="true" tabindex="-1"></a>  <span class="fu">event_risk</span>(sim, sim_split, <span class="st">"death"</span>, <span class="at">tau =</span> <span class="dv">3</span>)<span class="sc">$</span>risk</span>
+<span id="cb26-38"><a href="#cb26-38" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div>
+<button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
+</div>
+</div>
+<p>The simulated data has a column for each state variable, giving its value after each event. <code><a class="quartodown-tip-ref" data-quartodown-tip="t1" href="../../reference/fit_initial.html">fit_initial</a>()</code> ignores these columns and recomputes the state variables from the events:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold">
+<div class="sourceCode cell-code" id="cb27"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a>sim <span class="ot">&lt;-</span> <span class="fu">simulate_events</span>(sim_split, <span class="at">n =</span> <span class="dv">403</span>, <span class="at">seed =</span> <span class="dv">2</span>)</span>
+<span id="cb27-2"><a href="#cb27-2" aria-hidden="true" tabindex="-1"></a>sim<span class="sc">$</span>event[sim<span class="sc">$</span>event <span class="sc">==</span> <span class="st">"max_cens"</span>] <span class="ot">&lt;-</span> <span class="st">"censoring"</span></span>
+<span id="cb27-3"><a href="#cb27-3" aria-hidden="true" tabindex="-1"></a>sim<span class="sc">$</span>event <span class="ot">&lt;-</span> <span class="fu">droplevels</span>(sim<span class="sc">$</span>event)</span>
+<span id="cb27-4"><a href="#cb27-4" aria-hidden="true" tabindex="-1"></a><span class="fu">head</span>(sim[, <span class="fu">c</span>(<span class="st">"id"</span>, <span class="st">"time"</span>, <span class="st">"event"</span>, <span class="st">"charlson"</span>, <span class="st">"charlson_now"</span>, <span class="st">"readmissions"</span>)])</span>
+<span id="cb27-5"><a href="#cb27-5" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt; Key: &lt;id&gt;</span></span>
+<span id="cb27-6"><a href="#cb27-6" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;       id       time         event charlson charlson_now readmissions</span></span>
+<span id="cb27-7"><a href="#cb27-7" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;    &lt;int&gt;      &lt;num&gt;        &lt;fctr&gt;    &lt;num&gt;        &lt;num&gt;        &lt;num&gt;</span></span>
+<span id="cb27-8"><a href="#cb27-8" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt; 1:     1 2.90979858     censoring        0            0            0</span></span>
+<span id="cb27-9"><a href="#cb27-9" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt; 2:     2 0.95567846 readmission_0        0            0            1</span></span>
+<span id="cb27-10"><a href="#cb27-10" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt; 3:     2 1.95671154         death        0            0            1</span></span>
+<span id="cb27-11"><a href="#cb27-11" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt; 4:     3 0.36195734 readmission_1        0            1            1</span></span>
+<span id="cb27-12"><a href="#cb27-12" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt; 5:     3 0.65655803         death        0            1            1</span></span>
+<span id="cb27-13"><a href="#cb27-13" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt; 6:     4 0.09622515 readmission_1        1            1            1</span></span>
+<span id="cb27-14"><a href="#cb27-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb27-15"><a href="#cb27-15" aria-hidden="true" tabindex="-1"></a>sim_split_fit <span class="ot">&lt;-</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t1" href="../../reference/fit_initial.html">fit_initial</a></span>(</span>
+<span id="cb27-16"><a href="#cb27-16" aria-hidden="true" tabindex="-1"></a>  sim,</span>
+<span id="cb27-17"><a href="#cb27-17" aria-hidden="true" tabindex="-1"></a>  <span class="at">models =</span> split_models,</span>
+<span id="cb27-18"><a href="#cb27-18" aria-hidden="true" tabindex="-1"></a>  <span class="at">tau =</span> <span class="dv">3</span>,</span>
+<span id="cb27-19"><a href="#cb27-19" aria-hidden="true" tabindex="-1"></a>  <span class="at">state_variables =</span> split_variables</span>
+<span id="cb27-20"><a href="#cb27-20" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb27-21"><a href="#cb27-21" aria-hidden="true" tabindex="-1"></a>sim_split_estimates <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
+<span id="cb27-22"><a href="#cb27-22" aria-hidden="true" tabindex="-1"></a>  <span class="at">observed =</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t2" href="../../reference/tmle_estimate.html">tmle_estimate</a></span>(sim_split_fit, <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t3" href="../../reference/target-parameters.html">risk</a></span>(death)),</span>
+<span id="cb27-23"><a href="#cb27-23" aria-hidden="true" tabindex="-1"></a>  <span class="at">halved =</span> <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t2" href="../../reference/tmle_estimate.html">tmle_estimate</a></span>(</span>
+<span id="cb27-24"><a href="#cb27-24" aria-hidden="true" tabindex="-1"></a>    sim_split_fit,</span>
+<span id="cb27-25"><a href="#cb27-25" aria-hidden="true" tabindex="-1"></a>    <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t3" href="../../reference/target-parameters.html">risk</a></span>(death),</span>
+<span id="cb27-26"><a href="#cb27-26" aria-hidden="true" tabindex="-1"></a>    <span class="fu"><a class="quartodown-tip-ref" data-quartodown-tip="t4" href="../../reference/interventions.html">scale_intensity</a></span>(<span class="at">readmission_0 =</span> <span class="fl">0.5</span>, <span class="at">readmission_1 =</span> <span class="fl">0.5</span>)</span>
+<span id="cb27-27"><a href="#cb27-27" aria-hidden="true" tabindex="-1"></a>  )</span>
+<span id="cb27-28"><a href="#cb27-28" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb27-29"><a href="#cb27-29" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb27-30"><a href="#cb27-30" aria-hidden="true" tabindex="-1"></a>check <span class="ot">&lt;-</span> <span class="fu">do.call</span>(rbind, <span class="fu">lapply</span>(sim_split_estimates, <span class="cf">function</span>(est) {</span>
+<span id="cb27-31"><a href="#cb27-31" aria-hidden="true" tabindex="-1"></a>  est<span class="sc">$</span>estimate[, <span class="fu">c</span>(<span class="st">"estimate"</span>, <span class="st">"lower"</span>, <span class="st">"upper"</span>)]</span>
+<span id="cb27-32"><a href="#cb27-32" aria-hidden="true" tabindex="-1"></a>}))</span>
+<span id="cb27-33"><a href="#cb27-33" aria-hidden="true" tabindex="-1"></a>check<span class="sc">$</span>intervention <span class="ot">&lt;-</span> <span class="fu">names</span>(sim_split_estimates)</span>
+<span id="cb27-34"><a href="#cb27-34" aria-hidden="true" tabindex="-1"></a>check<span class="sc">$</span>truth <span class="ot">&lt;-</span> <span class="fu">c</span>(</span>
+<span id="cb27-35"><a href="#cb27-35" aria-hidden="true" tabindex="-1"></a>  <span class="fu">split_truth</span>(<span class="fu">list</span>()),</span>
+<span id="cb27-36"><a href="#cb27-36" aria-hidden="true" tabindex="-1"></a>  <span class="fu">split_truth</span>(<span class="fu">list</span>(<span class="at">readmission_0 =</span> <span class="fl">0.5</span>, <span class="at">readmission_1 =</span> <span class="fl">0.5</span>))</span>
+<span id="cb27-37"><a href="#cb27-37" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb27-38"><a href="#cb27-38" aria-hidden="true" tabindex="-1"></a>check[, <span class="fu">c</span>(<span class="st">"intervention"</span>, <span class="st">"estimate"</span>, <span class="st">"lower"</span>, <span class="st">"upper"</span>, <span class="st">"truth"</span>)]</span>
+<span id="cb27-39"><a href="#cb27-39" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;    intervention  estimate     lower     upper   truth</span></span>
+<span id="cb27-40"><a href="#cb27-40" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt;          &lt;char&gt;     &lt;num&gt;     &lt;num&gt;     &lt;num&gt;   &lt;num&gt;</span></span>
+<span id="cb27-41"><a href="#cb27-41" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt; 1:     observed 0.2451460 0.2013496 0.2889424 0.26546</span></span>
+<span id="cb27-42"><a href="#cb27-42" aria-hidden="true" tabindex="-1"></a><span class="co">#&gt; 2:       halved 0.2227318 0.1778641 0.2675994 0.22992</span></span></code></pre></div>
+<button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
 

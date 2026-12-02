@@ -31,7 +31,7 @@ fit_initial(
 
 HAL fits are experimental and require a `fit.hal()` function to be available on the search path. `hal_control` may contain `cut_time` (35), `cut_one_way` (15), `cut_tk` (3), `cut_tk_values` (`NULL`), `two_way` (`NULL`), `reduce_nk` (0.025), `sl` (a list of HAL library specifications, built from `cut_one_way`, `cut_tk`, `cut_tk_values` and `two_way` by default), `screen_two_way` (`FALSE`), `lambda_cvs`, `event_dependent_cv` (`FALSE`), `npenalize_vars` (`NULL`), `v_folds` (10), `seed` (`NULL`), `reduce_seed_dependence` (`FALSE`), `penalize_time` (`FALSE`) and `verbose` (`FALSE`), with defaults in parentheses.
 
-Columns of `data` named after a process, such as the event counts that `simevent::simulate_events()` adds, are ignored: the counts are recomputed from `event`.
+Columns of `data` named after a process or a state variable, such as the event counts and marks that `simevent::simulate_events()` adds, are ignored: their values are recomputed from `event`.
 
 ## Value
 

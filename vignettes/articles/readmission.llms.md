@@ -1,4 +1,4 @@
-# Hospital Readmissions and Death after Colorectal Cancer
+# Case Study: Readmissions after Colorectal Cancer
 
 Source: [`vignettes/articles/readmission.qmd`](https://github.com/BjarkeHautop/MultiStateTMLE/blob/HEAD/vignettes/articles/readmission.qmd)
 
@@ -7,9 +7,9 @@ library(MultiStateTMLE)
 library(simevent)
 ```
 
-This article analyses real data from start to finish. We fit hazard models to the readmissions and deaths of colorectal cancer patients and estimate how the risk of death would change with fewer readmissions. We then turn the fitted model into a simulation model, where the true answers are known, and check that the same analysis recovers them.
+In this article we analyse the `readmission` data from the [frailtypack](https://CRAN.R-project.org/package=frailtypack) package, on hospital readmissions and deaths after surgery for colorectal cancer.
 
-The estimates below take a while to compute, so we run them in parallel on 4 local processes (see the Parallel computation section of `?fit_initial`):
+Some of the estimates are slow, so we compute them [in parallel](../../reference/fit_initial.llms.md#parallel-computation) on 4 local processes:
 
 ``` r
 mirai::daemons(4)
@@ -17,7 +17,7 @@ mirai::daemons(4)
 
 # The Data
 
-The `readmission` data from the frailtypack package follows 403 patients after surgery for colorectal cancer. Patients can be readmitted to hospital any number of times, and follow-up ends at death or censoring. Each row is a gap between two events, with time in days:
+The data contains 403 patients. A patient can be readmitted to hospital any number of times and is followed until death or censoring. Each row covers the time between two consecutive events, measured in days:
 
 ``` r
 data(readmission, package = "frailtypack")
@@ -31,7 +31,7 @@ head(readmission)
 #> 6  3    1       0     15   15     1 NonTreated   Male     C        3     0
 ```
 
-`event` is 1 if the gap ends with a readmission, and `death` is 1 if it ends with death. We convert the data to the format of `fit_initial()`, with one row per event, and measure time in years:
+A row ends with a readmission if `event` is 1 and with death if `death` is 1. `fit_initial()` expects one row per event, so we reshape the data and switch to years as the time scale:
 
 ``` r
 raw <- readmission[order(readmission$id, readmission$t.start), ]
@@ -51,7 +51,7 @@ events$event <- factor(
 )
 ```
 
-We use the baseline covariates from each patient’s first row, coded as 0/1 indicators: whether the patient received chemotherapy (`chemo`), sex (`female`), the Dukes tumour stage (`dukes_c` and `dukes_d`, with stage A–B as reference) and whether the Charlson comorbidity index is above 0 (`charlson`):
+As baseline covariates we take each patient’s values in their first row, coded as 0/1 indicators: chemotherapy (`chemo`), sex (`female`), Dukes tumour stage C or D (`dukes_c` and `dukes_d`, with stages A–B as reference), and a Charlson comorbidity index above 0 (`charlson`):
 
 ``` r
 first <- raw[!duplicated(raw$id), ]
@@ -81,11 +81,11 @@ table(readm$event)
 
 > **NOTE:**
 >
-> The Charlson index is recorded again at each readmission and changes during follow-up for 96 patients. To keep the example simple, we only use its value at the start of follow-up. The updated values could be used by splitting the readmissions by the index recorded at them, and tracking the current index with a `state_variable()` that starts at the baseline value (see the Marks section of `?fit_initial`).
+> The Charlson index is recorded again at every readmission, and for 96 patients it changes during follow-up. For now we only use the value at the start of follow-up. The updated values come in at the end, in [Updating the Charlson Index](#updating-the-charlson-index).
 
 # Fitting the Hazards
 
-We model the readmission and death hazards with the baseline covariates and the number of earlier readmissions. A plain `readmission` term is not allowed for a recurrent event, since the hazards are computed in a finite state space (see the Counts section of `?fit_initial`). We therefore use `pmin(readmission, 2)`, which distinguishes 0, 1, and 2 or more readmissions. The time horizon is 3 years:
+Both the readmission and the death hazard depend on the baseline covariates and on how many times the patient has already been readmitted. We can’t use the count `readmission` directly, because readmission can happen any number of times and the hazards are computed on a [finite state space](../../reference/fit_initial.llms.md#counts). Instead we use `pmin(readmission, 2)`, which separates 0, 1, and 2 or more earlier readmissions. We look 3 years ahead:
 
 ``` r
 models <- list(
@@ -123,7 +123,7 @@ fit
 #> Treatment model: chemo ~ female + dukes_c + dukes_d + charlson, prepared for arms a = 0, 1
 ```
 
-The `treatment_model` is a logistic regression for chemotherapy, which we need later to estimate the effect of chemotherapy. The Cox fits show that each earlier readmission (up to 2) roughly doubles both the readmission and the death hazard:
+The `treatment_model`, a logistic regression for chemotherapy, is needed later when we look at the effect of chemotherapy. In the Cox fits, each earlier readmission (counting up to 2) roughly doubles both the readmission and the death hazard:
 
 ``` r
 exp(coef(fit$cox_fits$readmission))
@@ -140,7 +140,7 @@ exp(coef(fit$cox_fits$death))
 
 # Fewer Readmissions
 
-Without intervention, the estimated risk of death within 3 years is:
+With no intervention, the estimated 3-year risk of death is:
 
 ``` r
 observed <- tmle_estimate(fit, risk(death))
@@ -155,7 +155,7 @@ observed
 #> Initial estimate: 0.265; no targeting needed, as it already solves the EIC equation
 ```
 
-For a recurrent event such as readmission, `risk()` gives the expected number of events by `tau`:
+For a recurrent event like readmission, `risk()` instead gives the expected number of events by `tau`:
 
 ``` r
 observed_readmissions <- tmle_estimate(fit, risk(readmission))
@@ -164,7 +164,7 @@ coef(observed_readmissions)
 #>     1.07537
 ```
 
-Suppose better follow-up care halved the readmission hazard. The risk of death would then be:
+Now suppose better follow-up care cut the readmission hazard in half. The risk of death would then be:
 
 ``` r
 halved <- tmle_estimate(fit, risk(death), scale_intensity(readmission = 0.5))
@@ -179,11 +179,11 @@ halved
 #> Initial estimate: 0.2301; converged after 1 targeting step
 ```
 
-Here the initial estimate was not on target, and one targeting step was taken.
+This time the initial estimate was off target, so one targeting step was needed.
 
 ## The Intervention Curve
 
-`intervention_curve()` traces the expected number of readmissions and the risk of death as the readmission hazard is scaled by factors from 0 (no readmissions) to 1 (as observed):
+`intervention_curve()` shows how the expected number of readmissions and the risk of death change as we scale the readmission hazard by factors from 0 (no readmissions at all) to 1 (no intervention):
 
 ``` r
 curve <- intervention_curve(
@@ -239,15 +239,15 @@ arrows(
 
 ![Estimated risk of death within 3 years plotted against the expected number of readmissions within 3 years, across interventions that scale the readmission hazard, with 95% confidence intervals. The risk of death increases with the number of readmissions.](readmission_files/figure-html/intervention-plot-1.png)
 
-Preventing all readmissions would lower the risk of death from 0.265 to 0.149.
+If all readmissions could be prevented, the risk of death would fall from 0.265 to 0.149.
 
 > **WARNING:**
 >
-> Factors above 1 are possible, but since each readmission raises the hazard of the next, the expected number of readmissions grows quickly with the factor. Estimates far outside the observed data are then imprecise, so we keep to factors of at most 1.
+> Factors above 1 are allowed too. But each readmission increases the hazard of the next, so the expected number of readmissions grows fast with the factor, and estimates that far from the observed data are imprecise. We therefore stop at 1.
 
 ## Calibrating to Fewer Readmissions
 
-A halved hazard does not say how many readmissions are prevented. With `calibrate()`, we instead ask what happens if readmissions were 20% fewer:
+Halving the hazard doesn’t tell us how many readmissions are avoided. With `calibrate()` we can set the target directly and ask what happens if there were 20% fewer readmissions:
 
 ``` r
 calibrated <- tmle_estimate(
@@ -270,11 +270,11 @@ calibrated
 #> 1:  death 0.2438145 0.02240827 0.1998952 0.2877339 0.0222625
 ```
 
-This requires scaling the readmission hazard by 0.87, and lowers the risk of death by 2.1 percentage points.
+To get there, the readmission hazard has to be scaled by 0.87, and the risk of death falls by 2.1 percentage points.
 
 # Chemotherapy and Readmissions
 
-Patients who received chemotherapy are readmitted less often, but have a higher death hazard given their covariates. How much of the effect of chemotherapy on death goes through readmissions? We estimate the risk of death if everyone, or no one, received chemotherapy, and if everyone received chemotherapy but had the readmission rate of untreated patients:
+Patients who got chemotherapy are readmitted less often, yet their death hazard is higher given their covariates. How much of the effect of chemotherapy on death runs through readmissions? To find out, we estimate the risk of death in three scenarios: everyone gets chemotherapy, no one does, and everyone gets it but is readmitted at the rate of untreated patients:
 
 ``` r
 treated <- tmle_estimate(fit, risk(death), a = 1)
@@ -300,7 +300,7 @@ treated_calibrated
 #> 1:  death 0.3620393 0.04636563 0.2711643 0.4529143 0.04093616
 ```
 
-Giving treated patients the readmission rate of untreated patients requires multiplying their readmission hazard by 1.41. `calibrated_contrasts()` splits the total effect into the part mediated through readmissions and the remaining part:
+To give treated patients the same readmission rate as untreated patients, their readmission hazard has to be multiplied by 1.41. `calibrated_contrasts()` then splits the total effect into the part that goes through readmissions and the rest:
 
 ``` r
 contrasts <- calibrated_contrasts(treated, untreated, treated_calibrated)
@@ -314,15 +314,15 @@ contrasts
 #> 3:  death calibrated  0.13331192 0.05002816  0.035258529 0.231365305
 ```
 
-Chemotherapy is estimated to raise the risk of death by 8.9 percentage points. Through fewer readmissions it lowers the risk by 4.5 points, so the increase comes from the remaining, calibrated, part.
+We estimate that chemotherapy increases the risk of death by 8.9 percentage points. The drop in readmissions lowers the risk by 4.5 points, so the increase comes from the part of the effect that doesn’t go through readmissions.
 
 > **WARNING:**
 >
-> Chemotherapy was not randomised. The estimates are causal effects only if the covariates in the treatment and hazard models account for all reasons why patients were and were not given chemotherapy. A higher risk of death among treated patients may well reflect confounding by indication, such as chemotherapy being given to patients with a worse prognosis within each Dukes stage.
+> Chemotherapy was not randomised, so these are causal effects only if the covariates in the treatment and hazard models capture every reason why some patients got chemotherapy and others didn’t. The higher risk of death among treated patients could well be confounding by indication, for example if, within each Dukes stage, chemotherapy went to the patients with the worst prognosis.
 
 # Checking the Analysis by Simulation
 
-How far can we trust these estimates with 403 patients? On real data the true values are unknown, but we can make a simulation model from the fitted hazards and check the analysis there. `as_sim_model()` turns the Cox fits into a [simevent](https://github.com/BjarkeHautop/simevent) model, which resamples the covariates of the patients and simulates readmissions, deaths and censoring from the fitted hazards:
+With only 403 patients, how much can we trust these estimates? The real data can’t tell us, since the true values are unknown. Instead we build a simulation model from the fitted hazards and check the analysis there. `as_sim_model()` turns the Cox fits into a [simevent](https://github.com/BjarkeHautop/simevent) model that resamples the patients’ covariates and simulates readmissions, deaths and censoring from the fitted hazards:
 
 ``` r
 sim_readm <- as_sim_model(fit, readm)
@@ -350,7 +350,7 @@ sim_readm
 
 ## The True Values
 
-In this model, the true values of the estimands above can be computed by simulating a large number of patients without censoring. The function below returns the expected number of readmissions and the risk of death within 3 years, under an intervention given in simevent’s `intervene` argument, where a factor on a process scales its hazard, and a value of a covariate sets it for everyone:
+In the simulation model we can get the true values of the estimands by simulating a large number of patients without censoring. The function below returns the true expected number of readmissions and risk of death within 3 years under a given intervention. The intervention is passed on to simevent’s `intervene` argument: a factor on a process scales its hazard, and a value for a covariate sets that covariate for everyone:
 
 ``` r
 true_values <- function(intervene, n = 5e4) {
@@ -373,9 +373,9 @@ truth_observed
 #>     1.06854     0.26258
 ```
 
-The expected number of readmissions and the risk of death match the estimates from the real data, 1.075 and 0.265, as they should, since the simulation model is the fitted model.
+These agree with the estimates from the real data, 1.075 and 0.265. That is to be expected, since the simulation model is just the fitted model.
 
-The calibrated intervention needs the factor on the readmission hazard that gives 20% fewer readmissions, which we find with `uniroot()`:
+For the calibrated intervention we need the factor on the readmission hazard that leads to 20% fewer readmissions. We find it with `uniroot()`:
 
 ``` r
 true_alpha <- uniroot(
@@ -392,7 +392,7 @@ true_alpha
 
 ## Re-running the Analysis
 
-We simulate one new dataset of 403 patients, with censoring, and repeat the analysis. A simulated patient still alive at the end of the fitted baseline hazards gets the event `max_cens`, which we count as censoring:
+Next we simulate a new dataset of 403 patients, this time with censoring, and run the analysis again. Simulated patients who are still alive when the fitted baseline hazards end get the event `max_cens`, which we treat as censoring:
 
 ``` r
 sim <- simulate_events(sim_readm, n = 403, seed = 2)
@@ -422,7 +422,7 @@ table(sim$event)
 #>         503         115         288
 ```
 
-The simulated data has the format of `readm`, so the models are fitted as before:
+The simulated data has the same format as `readm`, so we fit the models just as before:
 
 ``` r
 sim_fit <- fit_initial(sim, models = models, tau = 3)
@@ -447,7 +447,7 @@ sim_estimates <- list(
 )
 ```
 
-Each estimate is compared with the true risk of death under the same intervention:
+We then compare each estimate with the true risk of death under the same intervention:
 
 ``` r
 check <- do.call(rbind, lapply(sim_estimates, function(est) {
@@ -470,11 +470,11 @@ check[, c("intervention", "estimate", "lower", "upper", "truth", "covered")]
 #> 4:   calibrated 0.2433177 0.2005499 0.2860855 0.25196    TRUE
 ```
 
-A single simulated dataset only shows that the estimates land close to the truth. To estimate the coverage of the confidence intervals, repeat the last two chunks for many seeds and count how often `covered` is `TRUE`.
+One simulated dataset can only show that the estimates are close to the truth. To estimate the coverage of the confidence intervals, rerun the last two chunks with many different seeds and count how often `covered` is `TRUE`.
 
 > **TIP:**
 >
-> The true contrasts are found as in `vignette("MultiStateTMLE")`: each arm is simulated with chemotherapy set for everyone, and for the calibrated arm we search for the factor on the readmission hazard that gives treated patients the expected number of readmissions of untreated patients:
+> We find the true contrasts as in [Getting Started](../MultiStateTMLE.llms.md#explaining-a-treatment-effect). Each arm is simulated with chemotherapy set for everyone, and for the calibrated arm we search for the factor on the readmission hazard that gives treated patients the same expected number of readmissions as untreated patients:
 >
 > ``` r
 > sim_trial_fit <- fit_initial(
@@ -520,4 +520,175 @@ A single simulated dataset only shows that the estimates land close to the truth
 > #> 3: calibrated  0.17125594  0.08745895  0.2550529317  0.11958
 > ```
 >
-> All intervals cover the true values. The contrasts are estimated less precisely than the risks, since each compares two arms of about 200 patients.
+> All intervals cover the true values. The contrasts are less precise than the risks, as each one compares two arms of about 200 patients.
+
+# Updating the Charlson Index
+
+So far the hazards have used the Charlson index at the start of follow-up. The index is recorded again at every readmission, so it can only change then. To let the hazards use the current index, we split readmissions by the index recorded at them: `readmission_0` when it is 0 and `readmission_1` when it is above 0. In the data, the index recorded at a readmission is in the row after it:
+
+``` r
+next_charlson <- c(as.character(raw$charlson)[-1], NA)
+readmitted <- events$event == "readmission"
+split_event <- as.character(events$event)
+split_event[readmitted] <- ifelse(
+  next_charlson[readmitted] == "0",
+  "readmission_0",
+  "readmission_1"
+)
+split_events <- events
+split_events$event <- factor(
+  split_event,
+  levels = c("readmission_0", "readmission_1", "death", "censoring")
+)
+readm_split <- merge(split_events, covariates, by = "id")
+table(readm_split$event)
+#> 
+#> readmission_0 readmission_1         death     censoring 
+#>           291           167           109           294
+```
+
+Two `state_variable()`s give the hazards what they need. `charlson_now` is the current index: it starts at the baseline `charlson`, and each readmission sets it to the index recorded there. `readmissions` counts readmissions of both kinds up to 2, and takes the place of `pmin(readmission, 2)`:
+
+``` r
+split_variables <- list(
+  charlson_now = state_variable(
+    start = ~ charlson,
+    readmission_0 = 0,
+    readmission_1 = 1
+  ),
+  readmissions = state_variable(
+    start = 0,
+    readmission_0 = \(s) pmin(s + 1, 2),
+    readmission_1 = \(s) pmin(s + 1, 2)
+  )
+)
+hazard <- ~ chemo + female + dukes_c + dukes_d + charlson_now + readmissions
+split_models <- list(
+  update(hazard, readmission_0 ~ .),
+  update(hazard, readmission_1 ~ .),
+  update(hazard, death ~ .),
+  censoring ~ chemo + dukes_c + dukes_d
+)
+split_fit <- fit_initial(
+  readm_split,
+  models = split_models,
+  tau = 3,
+  state_variables = split_variables
+)
+exp(coef(split_fit$cox_fits$death))
+#>        chemo       female      dukes_c      dukes_d charlson_now readmissions 
+#>    2.4717807    0.8472292    2.7996448   11.4623332    4.7233823    2.2224474
+```
+
+The current index predicts death much more strongly than the baseline index did. Halving the readmission hazard now means halving the hazards of both kinds of readmission:
+
+``` r
+split_observed <- tmle_estimate(split_fit, risk(death))
+split_halved <- tmle_estimate(
+  split_fit,
+  risk(death),
+  scale_intensity(readmission_0 = 0.5, readmission_1 = 0.5)
+)
+rbind(
+  split_observed$estimate,
+  split_halved$estimate
+)
+#>    target  estimate         se     lower    upper
+#>    <char>     <num>      <num>     <num>    <num>
+#> 1:  death 0.2663451 0.02270342 0.2218472 0.310843
+#> 2:  death 0.2043979 0.02222036 0.1608468 0.247949
+```
+
+With fewer readmissions, patients more often keep their baseline index, so halving the readmission hazard also changes the risk of death through the index. The model with the baseline index misses this path. Here the risk of death falls from 0.266 to 0.204, compared with 0.265 to 0.208 in that model.
+
+## Checking by Simulation
+
+`as_sim_model()` turns each state variable into a simevent `sim_mark()` with the same start and update rules, so we can check this model just as before:
+
+``` r
+sim_split <- as_sim_model(split_fit, readm_split)
+sim_split
+#> <sim_model>
+#>   7 covariate(s): chemo, female, dukes_c, dukes_d, charlson, charlson_now, readmissions
+#>   4 process(es): readmission_0, readmission_1, death, censoring
+#>   21 effect(s):
+#>     readmission_0 ~ -0.2312542 * chemo
+#>     readmission_0 ~ -0.4576288 * female
+#>     readmission_0 ~ 0.08458776 * dukes_c
+#>     readmission_0 ~ 0.2009621 * dukes_d
+#>     readmission_0 ~ 0.2128149 * charlson_now
+#>     readmission_0 ~ 0.788936 * readmissions
+#>     readmission_1 ~ -0.1224507 * chemo
+#>     readmission_1 ~ -0.3943379 * female
+#>     readmission_1 ~ 0.5451954 * dukes_c
+#>     readmission_1 ~ 1.924369 * dukes_d
+#>     readmission_1 ~ 1.180017 * charlson_now
+#>     readmission_1 ~ 0.8499421 * readmissions
+#>     death ~ 0.9049388 * chemo
+#>     death ~ -0.1657841 * female
+#>     death ~ 1.029493 * dukes_c
+#>     death ~ 2.439066 * dukes_d
+#>     death ~ 1.552525 * charlson_now
+#>     death ~ 0.798609 * readmissions
+#>     censoring ~ 0.3118315 * chemo
+#>     censoring ~ 0.003333736 * dukes_c
+#>     censoring ~ 0.4761185 * dukes_d
+
+split_truth <- function(intervene) {
+  sim <- simulate_events(
+    sim_split,
+    n = 5e4,
+    cens = 0,
+    intervene = intervene,
+    seed = 1
+  )
+  event_risk(sim, sim_split, "death", tau = 3)$risk
+}
+```
+
+The simulated data has a column for each state variable, giving its value after each event. `fit_initial()` ignores these columns and recomputes the state variables from the events:
+
+``` r
+sim <- simulate_events(sim_split, n = 403, seed = 2)
+sim$event[sim$event == "max_cens"] <- "censoring"
+sim$event <- droplevels(sim$event)
+head(sim[, c("id", "time", "event", "charlson", "charlson_now", "readmissions")])
+#> Key: <id>
+#>       id       time         event charlson charlson_now readmissions
+#>    <int>      <num>        <fctr>    <num>        <num>        <num>
+#> 1:     1 2.90979858     censoring        0            0            0
+#> 2:     2 0.95567846 readmission_0        0            0            1
+#> 3:     2 1.95671154         death        0            0            1
+#> 4:     3 0.36195734 readmission_1        0            1            1
+#> 5:     3 0.65655803         death        0            1            1
+#> 6:     4 0.09622515 readmission_1        1            1            1
+
+sim_split_fit <- fit_initial(
+  sim,
+  models = split_models,
+  tau = 3,
+  state_variables = split_variables
+)
+sim_split_estimates <- list(
+  observed = tmle_estimate(sim_split_fit, risk(death)),
+  halved = tmle_estimate(
+    sim_split_fit,
+    risk(death),
+    scale_intensity(readmission_0 = 0.5, readmission_1 = 0.5)
+  )
+)
+
+check <- do.call(rbind, lapply(sim_split_estimates, function(est) {
+  est$estimate[, c("estimate", "lower", "upper")]
+}))
+check$intervention <- names(sim_split_estimates)
+check$truth <- c(
+  split_truth(list()),
+  split_truth(list(readmission_0 = 0.5, readmission_1 = 0.5))
+)
+check[, c("intervention", "estimate", "lower", "upper", "truth")]
+#>    intervention  estimate     lower     upper   truth
+#>          <char>     <num>     <num>     <num>   <num>
+#> 1:     observed 0.2451460 0.2013496 0.2889424 0.26546
+#> 2:       halved 0.2227318 0.1778641 0.2675994 0.22992
+```
