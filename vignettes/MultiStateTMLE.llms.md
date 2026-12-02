@@ -361,9 +361,9 @@ contrasts
 #> 
 #>    target   contrast    estimate         se      lower         upper
 #>    <char>     <char>       <num>      <num>      <num>         <num>
-#> 1:  death      total -0.18273318 0.06913193 -0.3182293 -0.0472370913
+#> 1:  death      total -0.18273318 0.06913193 -0.3182293 -0.0472370912
 #> 2:  death   mediated -0.06387838 0.03275458 -0.1280762  0.0003194037
-#> 3:  death calibrated -0.11885480 0.08063644 -0.2768993  0.0391897229
+#> 3:  death calibrated -0.11885480 0.08063644 -0.2768993  0.0391897230
 ```
 
 Treatment lowers the risk of death by 18 percentage points, and 6 of these are mediated through the illness.
@@ -394,9 +394,9 @@ Treatment lowers the risk of death by 18 percentage points, and 6 of these are m
 > check
 > #>      contrast    estimate      lower         upper    truth
 > #>        <char>       <num>      <num>         <num>    <num>
-> #> 1:      total -0.18273318 -0.3182293 -0.0472370913 -0.13528
+> #> 1:      total -0.18273318 -0.3182293 -0.0472370912 -0.13528
 > #> 2:   mediated -0.06387838 -0.1280762  0.0003194037 -0.05329
-> #> 3: calibrated -0.11885480 -0.2768993  0.0391897229 -0.08199
+> #> 3: calibrated -0.11885480 -0.2768993  0.0391897230 -0.08199
 > ```
 >
 > All intervals cover the true values. The contrasts are estimated less precisely than the risks, since each one compares two arms of about 100 patients.

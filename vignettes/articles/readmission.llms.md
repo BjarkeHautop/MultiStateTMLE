@@ -174,7 +174,7 @@ halved
 #> 
 #>    target  estimate         se     lower     upper
 #>    <char>     <num>      <num>     <num>     <num>
-#> 1:  death 0.2080728 0.02682564 0.1554955 0.2606501
+#> 1:  death 0.2080728 0.02682565 0.1554955 0.2606501
 #> 
 #> Initial estimate: 0.2301; converged after 1 targeting step
 ```
@@ -200,7 +200,7 @@ curve
 #>    <num> <char>             <num>       <num>     <num>      <num>     <num>
 #> 1:  0.00  death         0.0000000  0.00000000 0.1494664 0.02227752 0.1058032
 #> 2:  0.25  death         0.1952471  0.01535786 0.1850900 0.02786451 0.1304766
-#> 3:  0.50  death         0.4156054  0.03173125 0.2080728 0.02716400 0.1548324
+#> 3:  0.50  death         0.4156054  0.03173125 0.2080728 0.02716401 0.1548323
 #> 4:  0.75  death         0.6874005  0.05403058 0.2299393 0.02279450 0.1852630
 #> 5:  1.00  death         1.0753699  0.10381556 0.2650257 0.02297042 0.2200045
 #>        upper
@@ -307,7 +307,7 @@ contrasts
 #> 
 #>    target   contrast    estimate         se        lower       upper
 #>    <char>     <char>       <num>      <num>        <num>       <num>
-#> 1:  death      total  0.08862993 0.04184973  0.006605963 0.170653895
+#> 1:  death      total  0.08862993 0.04184973  0.006605963 0.170653896
 #> 2:  death   mediated -0.04468199 0.02668420 -0.096982067 0.007618091
 #> 3:  death calibrated  0.13331192 0.05002816  0.035258529 0.231365305
 ```
@@ -513,9 +513,9 @@ One simulated dataset can only show that the estimates are close to the truth. T
 > check
 > #>      contrast    estimate       lower         upper    truth
 > #>        <char>       <num>       <num>         <num>    <num>
-> #> 1:      total  0.14414982  0.06316695  0.2251326869  0.09770
-> #> 2:   mediated -0.02710612 -0.05384956 -0.0003626781 -0.02188
-> #> 3: calibrated  0.17125594  0.08745895  0.2550529317  0.11958
+> #> 1:      total  0.14414983  0.06316696  0.2251326927  0.09770
+> #> 2:   mediated -0.02710612 -0.05384956 -0.0003626779 -0.02188
+> #> 3: calibrated  0.17125595  0.08745896  0.2550529375  0.11958
 > ```
 >
 > All intervals cover the true values. The contrasts are less precise than the risks, as each one compares two arms of about 200 patients.
