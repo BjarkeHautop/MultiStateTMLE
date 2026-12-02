@@ -1,16 +1,47 @@
-# Compute Q and clever covariates for a single id via a discrete-state
+# Compute Q and clever covariates for one or more ids via a discrete-state
 # backward recursion.
 #
-# `dt_id` holds the time-ordered rows of one id, with hazard columns named
-# `<p_prefix><name>.<s>` for each process `<name>` and state index `s` in
-# 1..S. `states` is the product state space (one column per stateful
-# process, plus `state`), used to map state indices and build successor
-# mappings. Returns `dt_id` with `Q`, `Q.<s>` and `clever.Q.<name>[0|1]`
-# columns added (or `clever.Q.years.lost.<name>` when `get_years_lost`, with
-# the integral of the risk taken up to `years_lost_tau`, by default the last
-# time of `dt_id`).
-.compute_q_clever <- function(
-  dt_id,
+# `dt` holds the rows of one or more ids, the rows of each id together and
+# in time order (an `id` column tells the ids apart; without one, all rows
+# are of one id), with hazard columns named `<p_prefix><name>.<s>` for each
+# process `<name>` and state index `s` in 1..S. `states` is the product
+# state space (one column per stateful process, plus `state`), used to map
+# state indices and build successor mappings. Returns `dt` with `Q`, `Q.<s>`
+# and `clever.Q.<name>[0|1]` columns added (or `clever.Q.years.lost.<name>`
+# when `get_years_lost`, with the integral of the risk taken up to
+# `years_lost_tau`, by default the last time of each id).
+.compute_q_clever <- function(dt, states, ...) {
+  out <- copy(dt)
+  cols <- .q_clever_columns(dt, states, ...)
+  for (name in names(cols)) {
+    set(out, j = name, value = cols[[name]])
+  }
+  out[]
+}
+
+# The columns of dt that .q_clever_columns() reads.
+.q_clever_inputs <- function(dt, states, p_prefix = "P.") {
+  intersect(
+    c(
+      "id",
+      "time",
+      "at.risk",
+      "state",
+      "state.row.index",
+      grep(paste0("^", p_prefix, "[^\\.]+\\.[0-9]+$"), names(dt), value = TRUE),
+      grep("^time[.]", names(states), value = TRUE)
+    ),
+    names(dt)
+  )
+}
+
+# The columns that .compute_q_clever() adds to `dt`, as a named list.
+#
+# The recursion runs backwards over the rows of all ids at once: step k
+# updates the row k rows before the last of each id that has more than k
+# rows.
+.q_clever_columns <- function(
+  dt,
   states,
   process_types = NULL,
   p_prefix = "P.",
@@ -27,10 +58,17 @@
   }
   S <- length(unique(states[[state_idx_col]]))
 
-  Tn <- nrow(dt_id)
-  if (Tn < 1) {
-    stop("dt_id must have at least one row (time-ordered)")
+  N <- nrow(dt)
+  if (N < 1) {
+    stop("dt must have at least one row (time-ordered)")
   }
+
+  # The ids as runs of consecutive rows.
+  ids <- if ("id" %in% names(dt)) dt[["id"]] else rep(1L, N)
+  id_last <- c(ids[-1L] != ids[-N], TRUE)
+  id_end <- which(id_last)
+  id_len <- diff(c(0L, id_end))
+  id_start <- id_end - id_len + 1L
 
   # state columns (exclude 'at.risk', the state index and successor columns)
   sstates <- names(states)[startsWith(names(states), "s.")]
@@ -47,9 +85,11 @@
   ]
   state_processes <- setdiff(state_processes, derived_processes)
 
+  states1 <- unique(states, by = state_idx_col)
+
   is_target_only_in_state <- "target.only.in.state" %in% names(states)
   if (is_target_only_in_state) {
-    target_only_in_state <- states[["target.only.in.state"]]
+    target_only_in_state <- states1[["target.only.in.state"]]
   }
 
   # If the declared target is recurrent but not in states, ensure loops still consider it
@@ -65,10 +105,10 @@
   # Track which processes actually have columns in 'states'
   stateful_in_states <- intersect(state_processes, state_cols_all)
 
-  # Parse hazard columns in dt_id
+  # Parse hazard columns in dt
   pcols <- grep(
     paste0("^", p_prefix, "[^\\.]+\\.[0-9]+$"),
-    names(dt_id),
+    names(dt),
     value = TRUE
   )
   if (length(pcols) == 0L) {
@@ -77,46 +117,21 @@
       p_prefix,
       "'. Returning Q=0"
     )
-    out <- copy(dt_id)
-    out[, Q := 0]
-    return(out[])
+    return(list(Q = rep(0, N)))
   }
   re <- paste0("^", p_prefix, "([^\\.]+)\\.(\\d+)$")
   regs <- regmatches(pcols, regexec(re, pcols))
-  found_names <- unique(vapply(
-    regs,
-    function(x) if (length(x) >= 3) x[2] else NA_character_,
-    FUN.VALUE = ""
-  ))
-  found_names <- found_names[!is.na(found_names)]
+  found_names <- unique(vapply(regs, `[`, "", 2L))
 
-  # Build columns_by_name and hazard matrices (Tn x S)
-  columns_by_name <- setNames(
-    lapply(found_names, function(x) rep(NA_character_, S)),
-    found_names
-  )
-  for (i in seq_along(pcols)) {
-    r <- regs[[i]]
-    if (length(r) < 3) {
-      next
-    }
-    nm <- r[2]
+  # Hazard matrices (N x S), one per process.
+  hazard_mats <- lapply(stats::setNames(nm = found_names), function(nm) {
+    matrix(0, nrow = N, ncol = S)
+  })
+  for (r in regs) {
     sidx <- as.integer(r[3])
-    if (is.na(sidx) || sidx < 1L || sidx > S) {
-      next
+    if (sidx >= 1L && sidx <= S) {
+      hazard_mats[[r[2]]][, sidx] <- as.numeric(dt[[r[1]]])
     }
-    columns_by_name[[nm]][sidx] <- pcols[i]
-  }
-  hazard_mats <- list()
-  for (nm in found_names) {
-    mat <- matrix(0, nrow = Tn, ncol = S)
-    for (s in seq_len(S)) {
-      colname <- columns_by_name[[nm]][s]
-      if (!is.na(colname) && colname %in% names(dt_id)) {
-        mat[, s] <- as.numeric(dt_id[[colname]])
-      }
-    }
-    hazard_mats[[nm]] <- mat
   }
 
   # Partition discovered names into stateful (those in state_processes) and terminal (the rest)
@@ -140,16 +155,17 @@
   # Stay mapping: maps row -> state index
   gamma_stay_idx <- unique(states[[state_idx_col]])
   # Jump mapping, aligned with state_processes: read from the s.<process>
-  # successor columns of states where present, identity otherwise.
+  # successor columns of states where present, identity otherwise. One
+  # column per process, one row per row of states.
   M <- length(state_processes)
-  gamma_jump_idx <- vector("list", M)
+  gamma_jump_idx_mat <- matrix(NA_integer_, nrow = nrow(states), ncol = M)
   for (j in seq_len(M)) {
     procj_name <- state_processes[j]
     procj_name_s <- grep(procj_name, sstates, value = TRUE)
     if (procj_name %in% stateful_in_states && length(procj_name_s) > 0) {
-      gamma_jump_idx[[j]] <- states[[procj_name_s]]
+      gamma_jump_idx_mat[, j] <- states[[procj_name_s]]
     } else {
-      gamma_jump_idx[[j]] <- seq_len(S)
+      gamma_jump_idx_mat[, j] <- seq_len(S)
     }
   }
 
@@ -185,359 +201,336 @@
   target_recurrent <- identical(target_type, "recurrent")
   target_terminal_or_recurrent <- target_terminal | target_recurrent
   target_name_in_states <- target_name %in% names(states)
+  target_hazard <- hazard_mats[[target_name]]
 
   is_recurrent_state_processes <-
     target_recurrent * (state_processes == target_name)
 
+  # States in which a one-jump target has already happened, where Q is 1.
+  already_idx <- if (target_one_jump && target_name_in_states) {
+    which(as.integer(states1[[target_name]]) >= 1)
+  } else {
+    integer()
+  }
+
+  # Immediate reward of terminal and recurrent targets: the target's hazard,
+  # in the states where it counts.
+  reward <- function(rows) {
+    h <- target_hazard[rows, , drop = FALSE]
+    if (is_target_only_in_state) {
+      h <- h * rep(target_only_in_state, each = length(rows))
+    }
+    h
+  }
+
   # ---- backward recursion
 
-  ## Precompute hazard sums (one-time, outside tt-loop)
-  if (length(terminal_names) > 0L) {
-    Pout_sum_mat <- Reduce(
-      `+`,
-      lapply(terminal_names, function(nm) hazard_mats[[nm]]),
-      init = matrix(0, nrow = Tn, ncol = S)
-    )
-  } else {
-    Pout_sum_mat <- matrix(0, nrow = Tn, ncol = S)
-  }
-  if (length(stateful_names) > 0L) {
-    Pproc_sum_mat <- Reduce(
-      `+`,
-      lapply(stateful_names, function(nm) hazard_mats[[nm]]),
-      init = matrix(0, nrow = Tn, ncol = S)
-    )
-  } else {
-    Pproc_sum_mat <- matrix(0, nrow = Tn, ncol = S)
-  }
+  ## Precompute hazard sums
+  P_out <- Reduce(
+    `+`,
+    hazard_mats[c(terminal_names, stateful_names)],
+    init = matrix(0, nrow = N, ncol = S)
+  )
+  P_stay <- 1 - P_out
+  rm(P_out)
+  jump_procs <- which(state_processes %in% names(hazard_mats))
 
-  hazard_arr <- array(0, dim = c(Tn, S, M))
-  for (j in seq_along(state_processes)) {
-    nm <- state_processes[j]
-    if (nm %in% names(hazard_mats)) {
-      hazard_arr[,, j] <- hazard_mats[[nm]]
-    }
-  }
-
-  gamma_jump_idx_mat <- matrix(NA_integer_, nrow = nrow(states), ncol = M)
-  for (j in seq_len(M)) {
-    gamma_jump_idx_mat[, j] <- gamma_jump_idx[[j]]
-  }
-
-  states1 <- unique(states, by = "state")
-
-  # --- attach rowwise Q
-  out <- copy(dt_id)
-  s_vec <- as.integer(out[[state_idx_col]])
-  s_vec_row_index <- as.integer(out[[paste0(state_idx_col, ".row.index")]])
+  s_vec <- as.integer(dt[[state_idx_col]])
+  s_vec_row_index <- as.integer(dt[[paste0(state_idx_col, ".row.index")]])
 
   all_names <- sort(unique(c(state_processes, terminal_names)))
-  no_all <- length(all_names)
 
   if (length(time_var_match) > 0) {
-    # For each distinct combination of time.* values in dt_id, which rows of
-    # states are compatible with it (a matching time, or Inf for "not yet").
+    # For each distinct combination of time.* values in dt, the rows of
+    # states compatible with it (a matching time, or Inf for "not yet"):
+    # one per state.
     state_times <- states[, time_var_match, with = FALSE]
-    inf_rows <- lapply(time_var_match, function(time_var) {
-      is.infinite(state_times[[time_var]])
-    })
-    names(inf_rows) <- time_var_match
+    uniq_time <- unique(dt[, time_var_match, with = FALSE])[, row := 1:.N]
+    tt_time <- uniq_time[dt, on = time_var_match][["row"]]
 
-    uniq_time <- unique(dt_id[, time_var_match, with = FALSE])[, row := 1:.N]
-    tt_time <- uniq_time[dt_id, on = time_var_match][["row"]]
-
-    match_mats <- lapply(time_var_match, function(time_var) {
-      outer(state_times[[time_var]], uniq_time[[time_var]], "==") |
-        inf_rows[[time_var]]
+    # In blocks of combinations, to bound the size of the comparisons.
+    block <- max(1L, floor(1e7 / nrow(states)))
+    rows_by_time <- matrix(NA_integer_, nrow = nrow(uniq_time), ncol = S)
+    for (from in seq(1L, nrow(uniq_time), by = block)) {
+      tms <- from:min(from + block - 1L, nrow(uniq_time))
+      compatible <- Reduce(
+        `&`,
+        lapply(time_var_match, function(time_var) {
+          outer(state_times[[time_var]], uniq_time[[time_var]][tms], "==") |
+            is.infinite(state_times[[time_var]])
+        })
+      )
+      rows_by_time[tms, ] <- matrix(
+        row(compatible)[compatible],
+        ncol = S,
+        byrow = TRUE
+      )
+    }
+    # For each process, its successor states (columns) of each state by
+    # combination (rows).
+    jump_by_time <- lapply(seq_len(M), function(j) {
+      matrix(gamma_jump_idx_mat[rows_by_time, j], ncol = S)
     })
-    rows_by_time_mat <- Reduce(`&`, match_mats)
-
-    rows_by_time <- lapply(seq_len(nrow(uniq_time)), function(tm) {
-      rows_by_time_mat[, tm]
-    })
-    names(rows_by_time) <- uniq_time[["row"]]
   }
 
-  compute_q_up_to <- function(Tn) {
-    # terminal condition at last row: use hazard if present or zero
-    if (target_name %in% names(hazard_mats)) {
-      Q_T <- hazard_mats[[target_name]][Tn, ]
-      if (is_target_only_in_state) {
-        Q_T <- target_only_in_state * Q_T
-      }
-    } else {
-      Q_T <- rep(0, S)
+  # Q of each state at the rows `rows` (the first rows of some ids, up to
+  # the `len` rows of each), as a length(rows) x S matrix, with the next
+  # row `nxt` (each row's successor within its id, or itself at the last).
+  q_recursion <- function(rows, len) {
+    n <- length(rows)
+    end <- cumsum(len)
+
+    Q_mat <- matrix(0, nrow = n, ncol = S)
+    rows_end <- rows[end]
+    if (!is.null(target_hazard)) {
+      Q_mat[end, ] <- reward(rows_end)
     }
-    if (target_one_jump && target_name_in_states) {
-      Q_T[as.integer(states1[[target_name]]) >= 1] <- 1
-    }
+    Q_mat[end, already_idx] <- 1
 
-    Q_mat <- matrix(0, nrow = Tn, ncol = S)
-    Q_mat[Tn, ] <- Q_T
-    Q_row <- numeric(Tn)
+    for (k in seq_len(max(len) - 1L)) {
+      has <- len > k
+      l <- end[has] - k
+      g <- rows[l]
+      Qn <- Q_mat[l + 1L, , drop = FALSE]
 
-    if (Tn > 1) {
-      for (tt in (Tn - 1):1) {
-        Qn <- Q_mat[tt + 1, ]
-
-        Pstay <- 1 - Pout_sum_mat[tt, ] - Pproc_sum_mat[tt, ]
-
-        Qt <- Pstay * Qn[gamma_stay_idx]
-
-        P_states <- hazard_arr[tt, , ]
-
+      Qt <- P_stay[g, , drop = FALSE] * Qn[, gamma_stay_idx, drop = FALSE]
+      for (j in jump_procs) {
         if (length(time_var_match) > 0L) {
-          rows_gamma <- rows_by_time[[as.character(tt_time[[tt]])]]
-          Qn_jump_mat <- matrix(
-            Qn[gamma_jump_idx_mat[rows_gamma, ]],
-            nrow = S,
-            ncol = M
+          succ <- jump_by_time[[j]][tt_time[g], , drop = FALSE]
+          Qn_jump <- matrix(
+            Qn[cbind(rep(seq_along(l), S), as.vector(succ))],
+            ncol = S
           )
         } else {
-          Qn_jump_mat <- matrix(Qn[gamma_jump_idx_mat], nrow = S, ncol = M)
+          Qn_jump <- Qn[, gamma_jump_idx_mat[, j], drop = FALSE]
         }
-
-        Qt <- Qt + rowSums(P_states * Qn_jump_mat)
-
-        # add immediate reward for terminal and recurrent targets
-        if (target_terminal_or_recurrent) {
-          if (is_target_only_in_state) {
-            Qt <- Qt + target_only_in_state * hazard_mats[[target_name]][tt, ]
-          } else {
-            Qt <- Qt + hazard_mats[[target_name]][tt, ]
-          }
-        }
-
-        # enforce one-jump terminal states -> Q=1 where already observed
-        if (target_one_jump && target_name_in_states) {
-          already_idx <- which(as.integer(states1[[target_name]]) >= 1)
-          if (length(already_idx) > 0L) Qt[already_idx] <- 1
-        }
-
-        Q_mat[tt, ] <- Qt
-      }
-    }
-
-    for (tt in seq_len(Tn)) {
-      Q_row[tt] <- Q_mat[tt, s_vec[tt]]
-    }
-
-    if (!target_recurrent && target_name_in_states) {
-      target_observed_by_state <- as.integer(states1[[target_name]] >= 1)
-    } else {
-      target_observed_by_state <- integer(S)
-    }
-
-    clever_fun <- function(s_vec) {
-      clever0 <- matrix(
-        NA_real_,
-        nrow = Tn,
-        ncol = no_all,
-        dimnames = list(NULL, all_names)
-      )
-      clever1 <- matrix(
-        NA_real_,
-        nrow = Tn,
-        ncol = no_all,
-        dimnames = list(NULL, all_names)
-      )
-
-      # computed for tt = 1..Tn-1 (using Q_mat[tt+1, ...])
-      tt_idx <- seq_len(max(1, Tn - 1))
-      m <- (Tn > 1) * length(tt_idx)
-
-      # 1) clever0 rows for tt=1..Tn-1: Q_mat[tt+1, stay state]
-      if (m > 0) {
-        s_no_vec <- gamma_stay_idx[s_vec[1:m]]
-        clever0_vals <- Q_mat[cbind(tt_idx + 1L, s_no_vec)]
-        clever0[1:m, ] <- matrix(
-          rep(clever0_vals, times = no_all),
-          nrow = m,
-          ncol = no_all
-        )
-      }
-      # last row (tt = Tn): use Q_mat[Tn, ..]
-      clever0[Tn, ] <- Q_mat[Tn, gamma_stay_idx[s_vec[Tn]]]
-
-      # 2) terminal processes:
-      if (length(terminal_names) > 0L) {
-        term_base <- target_observed_by_state[s_vec]
-        if (m > 0) {
-          clever1[1:m, terminal_names] <- matrix(
-            rep(term_base[1:m], length(terminal_names)),
-            nrow = m,
-            ncol = length(terminal_names)
-          )
-        }
-        clever1[Tn, terminal_names] <- term_base[Tn]
-
-        # if the target is a terminal and should be set to 1:
-        if (target_terminal && target_name %in% terminal_names) {
-          if (is_target_only_in_state) {
-            clever1[, target_name] <- 1 * target_only_in_state[s_vec[1:(m + 1)]]
-          } else {
-            clever1[, target_name] <- 1L
-          }
-        }
+        Qt <- Qt +
+          hazard_mats[[state_processes[j]]][g, , drop = FALSE] *
+            Qn_jump
       }
 
-      # 3) stateful processes (vectorized)
-      if (length(state_processes) > 0L) {
-        # Tn x M: successor state indices for the state of each row
-        succ_idx_mat <- gamma_jump_idx_mat[s_vec_row_index, , drop = FALSE]
-        # A jump of a recurrent target adds 1, but only in the states where
-        # it counts.
-        counts_in_state <- if (is_target_only_in_state) {
-          target_only_in_state[s_vec]
-        } else {
-          rep(1, Tn)
-        }
-
-        if (m > 0) {
-          # extract Q_mat[tt+1, succ_idx_mat[tt, j]] for all tt, j
-          rows_long <- rep(tt_idx + 1L, times = ncol(succ_idx_mat))
-          cols_long <- as.integer(as.vector(succ_idx_mat[1:m, , drop = FALSE]))
-          clever1_stateful <- matrix(
-            Q_mat[cbind(rows_long, cols_long)],
-            nrow = m,
-            ncol = ncol(succ_idx_mat)
-          )
-          # add recurrence offsets if present
-          if (any(is_recurrent_state_processes != 0L)) {
-            clever1_stateful <- clever1_stateful +
-              outer(counts_in_state[1:m], is_recurrent_state_processes)
-          }
-          clever1[1:m, state_processes] <- clever1_stateful
-        }
-        # last row: tt = Tn
-        clever1[Tn, state_processes] <- Q_mat[
-          Tn,
-          as.integer(succ_idx_mat[Tn, ])
-        ] +
-          counts_in_state[Tn] * is_recurrent_state_processes
+      if (target_terminal_or_recurrent && !is.null(target_hazard)) {
+        Qt <- Qt + reward(g)
       }
+      Qt[, already_idx] <- 1
 
-      list(clever1 = clever1, clever0 = clever0)
+      Q_mat[l, ] <- Qt
     }
 
-    if (!compute_clever) {
-      return(list(Q_row = Q_row))
-    }
-
-    clever_s_obs <- clever_fun(s_vec)
-    out_list <- list(
-      Q_row = Q_row,
-      clever1 = clever_s_obs$clever1,
-      clever0 = clever_s_obs$clever0
-    )
-    for (s in seq_len(S)) {
-      if (clever_by_state) {
-        clever_s <- clever_fun(rep(s, length = length(s_vec)))
-        out_list[[paste0("clever1.", s)]] <- clever_s$clever1
-        out_list[[paste0("clever0.", s)]] <- clever_s$clever0
-      }
-      out_list[[paste0("Q.", s)]] <- Q_mat[, s]
-    }
-    out_list
+    nxt <- seq_len(n)
+    nxt[-end] <- nxt[-end] + 1L
+    list(Q_mat = Q_mat, nxt = nxt)
   }
 
-  q_out <- compute_q_up_to(Tn)
-
-  out[, Q := q_out$Q_row]
-
-  if (compute_clever) {
-    for (nm in all_names) {
-      out[[paste0("clever.Q.", nm, "0")]] <- q_out$clever0[, nm]
-      out[[paste0("clever.Q.", nm, "1")]] <- q_out$clever1[, nm]
-      out[[paste0("clever.Q.", nm)]] <- q_out$clever1[, nm] -
-        q_out$clever0[, nm]
-      if (clever_by_state) {
-        for (s in seq_len(S)) {
-          out[[paste0("clever.Q.", nm, ".", s)]] <-
-            q_out[[paste0("clever1.", s)]][, nm] -
-            q_out[[paste0("clever0.", s)]][, nm]
-        }
-      }
-    }
-    for (s in seq_len(S)) {
-      out[[paste0("Q.", s)]] <- q_out[[paste0("Q.", s)]]
-    }
+  if (!target_recurrent && target_name_in_states) {
+    target_observed_by_state <- as.integer(states1[[target_name]] >= 1)
+  } else {
+    target_observed_by_state <- integer(S)
   }
 
-  if (get_years_lost) {
-    # k block size for approximation
-    k <- years_lost_block_size
-    starts <- unique(c(seq(1L, Tn, by = k), Tn))
-    ends <- pmin(starts + k - 1L, Tn)
-    rep_idx <- floor((starts + ends) / 2)
-
-    # map every time index to block index 1..length(starts)
-    block_of <- findInterval(1:Tn, starts)
-
-    Q_years_lost <- 0
-    clever_years_lost <- matrix(
-      0,
-      nrow = Tn,
+  # The clever covariates (Q after a jump of each process, clever1, minus Q
+  # without one, clever0) at the rows `rows` of a q_recursion() `rec`, with
+  # each row in the state `s`.
+  clever_fun <- function(rec, rows, s) {
+    Q_mat <- rec$Q_mat
+    nxt <- rec$nxt
+    n <- length(rows)
+    clever0 <- Q_mat[cbind(nxt, gamma_stay_idx[s])]
+    clever1 <- matrix(
+      NA_real_,
+      nrow = n,
       ncol = length(all_names),
       dimnames = list(NULL, all_names)
     )
 
+    if (length(terminal_names) > 0L) {
+      clever1[, terminal_names] <- target_observed_by_state[s]
+      if (target_terminal && target_name %in% terminal_names) {
+        clever1[, target_name] <- if (is_target_only_in_state) {
+          target_only_in_state[s]
+        } else {
+          1
+        }
+      }
+    }
+
+    if (M > 0L) {
+      succ <- gamma_jump_idx_mat[s_vec_row_index[rows], , drop = FALSE]
+      # A jump of a recurrent target adds 1, but only in the states where
+      # it counts.
+      counts_in_state <- if (is_target_only_in_state) {
+        target_only_in_state[s]
+      } else {
+        1
+      }
+      for (j in seq_len(M)) {
+        clever1[, state_processes[j]] <- Q_mat[cbind(nxt, succ[, j])] +
+          counts_in_state * is_recurrent_state_processes[j]
+      }
+    }
+
+    list(clever1 = clever1, clever0 = clever0)
+  }
+
+  all_rows <- seq_len(N)
+  rec <- q_recursion(all_rows, id_len)
+  out <- list(Q = rec$Q_mat[cbind(all_rows, s_vec)])
+
+  if (compute_clever) {
+    clever_obs <- clever_fun(rec, all_rows, s_vec)
     if (clever_by_state) {
-      clever_years_lost_list <- lapply(seq_len(S), function(s) {
-        clever_years_lost
+      clever_s <- lapply(seq_len(S), function(s) {
+        clever_fun(rec, all_rows, rep(s, N))
       })
     }
-
-    # The risk is a step function of time, constant from each time of
-    # dt_id to the next (or to tau), so its integral weights the risk at
-    # each time by the length of the interval that follows it.
-    if (is.null(years_lost_tau)) {
-      years_lost_tau <- dt_id[["time"]][Tn]
-    }
-    dt_vec <- diff(c(dt_id[["time"]], years_lost_tau))
-    last_block <- NA_integer_
-    q_out_block <- NULL
-
-    for (tt in Tn:1) {
-      b <- block_of[tt]
-      if (is.na(last_block) || b != last_block) {
-        # new block encountered -> compute once for block representative
-        q_out_block <- compute_q_up_to(rep_idx[b])
-        last_block <- b
-      }
-
-      # reuse q_out_block for all tt in the same block
-      Q_years_lost <- Q_years_lost + dt_vec[tt] * q_out_block$Q_row[1]
-
-      clever_diff <- q_out_block$clever1 - q_out_block$clever0
-      imax <- min(tt, nrow(clever_diff))
-
-      clever_years_lost[1:imax, ] <- clever_years_lost[1:imax, ] +
-        dt_vec[tt] * out[["at.risk"]][1:imax] * clever_diff[1:imax, ]
-
-      if (clever_by_state) {
-        for (s in seq_len(S)) {
-          clever_diff <- q_out_block[[paste0("clever1.", s)]] -
-            q_out_block[[paste0("clever0.", s)]]
-          clever_years_lost_list[[s]][1:imax, ] <-
-            clever_years_lost_list[[s]][1:imax, ] +
-            dt_vec[tt] * out[["at.risk"]][1:imax] * clever_diff[1:imax, ]
-        }
-      }
-    }
-
-    out[["Q"]] <- Q_years_lost
-
     for (nm in all_names) {
-      out[[paste0("clever.Q.years.lost.", nm)]] <- clever_years_lost[, nm]
+      out[[paste0("clever.Q.", nm, "0")]] <- clever_obs$clever0
+      out[[paste0("clever.Q.", nm, "1")]] <- clever_obs$clever1[, nm]
+      out[[paste0("clever.Q.", nm)]] <- clever_obs$clever1[, nm] -
+        clever_obs$clever0
       if (clever_by_state) {
         for (s in seq_len(S)) {
-          out[[paste0("clever.Q.years.lost.", nm, ".", s)]] <-
-            clever_years_lost_list[[s]][, nm]
+          out[[paste0("clever.Q.", nm, ".", s)]] <-
+            clever_s[[s]]$clever1[, nm] - clever_s[[s]]$clever0
         }
+      }
+    }
+    for (s in seq_len(S)) {
+      out[[paste0("Q.", s)]] <- rec$Q_mat[, s]
+    }
+  }
+
+  if (get_years_lost) {
+    out <- c(
+      out[names(out) != "Q"],
+      .years_lost_columns(
+        dt,
+        rec_fun = q_recursion,
+        clever_fun = clever_fun,
+        s_vec = s_vec,
+        S = S,
+        all_names = all_names,
+        id_start = id_start,
+        id_len = id_len,
+        block_size = years_lost_block_size,
+        tau = years_lost_tau,
+        clever_by_state = clever_by_state
+      )
+    )
+  }
+
+  out
+}
+
+# The integral of the risk up to `tau` (by default the last time of each
+# id) for .q_clever_columns(): `Q`, the integral per id repeated over its
+# rows, and its clever covariates `clever.Q.years.lost.<name>[.<s>]`.
+#
+# The risk is a step function of time, constant from each time of dt to the
+# next (or to tau), so its integral weights the risk at each time by the
+# length of the interval that follows it. Each id's rows are cut into blocks
+# of `block_size` rows, and the risk at all times of a block is
+# approximated by the risk at the middle row of the block, from a
+# recursion up to that row.
+.years_lost_columns <- function(
+  dt,
+  rec_fun,
+  clever_fun,
+  s_vec,
+  S,
+  all_names,
+  id_start,
+  id_len,
+  block_size,
+  tau,
+  clever_by_state
+) {
+  N <- nrow(dt)
+  n_ids <- length(id_len)
+  id_of_row <- rep(seq_len(n_ids), id_len)
+  pos <- sequence(id_len)
+
+  # The blocks of each distinct number of rows: their first and middle rows.
+  blocks <- lapply(
+    stats::setNames(nm = unique(id_len)),
+    function(Tn) {
+      starts <- unique(c(seq(1L, Tn, by = block_size), Tn))
+      ends <- pmin(starts + block_size - 1L, Tn)
+      list(starts = starts, mid = floor((starts + ends) / 2))
+    }
+  )
+  id_blocks <- blocks[as.character(id_len)]
+  n_blocks <- vapply(id_blocks, function(b) length(b$starts), integer(1))
+  block_of <- unlist(lapply(seq_len(n_ids), function(i) {
+    findInterval(seq_len(id_len[i]), id_blocks[[i]]$starts)
+  }))
+
+  # Length of the interval after each row, and its sum over the rest of
+  # the row's block.
+  times <- dt[["time"]]
+  id_end <- id_start + id_len - 1L
+  if (is.null(tau)) {
+    tau <- times[id_end]
+  }
+  dt_vec <- c(times[-1L], NA) - times
+  dt_vec[id_end] <- tau - times[id_end]
+  rest_of_block <- stats::ave(
+    dt_vec,
+    id_of_row,
+    block_of,
+    FUN = function(x) rev(cumsum(rev(x)))
+  )
+
+  at_risk <- dt[["at.risk"]]
+  Q_years_lost <- numeric(n_ids)
+  clever <- matrix(
+    0,
+    nrow = N,
+    ncol = length(all_names),
+    dimnames = list(NULL, all_names)
+  )
+  if (clever_by_state) {
+    clever_list <- lapply(seq_len(S), function(s) clever)
+  }
+
+  for (b in seq_len(max(n_blocks))) {
+    ids_b <- which(n_blocks >= b)
+    start_b <- vapply(id_blocks[ids_b], function(x) x$starts[b], numeric(1))
+    mid_b <- vapply(id_blocks[ids_b], function(x) x$mid[b], numeric(1))
+    rows <- rep(id_start[ids_b], mid_b) - 1L + sequence(mid_b)
+    rec <- rec_fun(rows, mid_b)
+
+    # The risk at the first row of each id, weighted by its block's length.
+    first <- c(1L, cumsum(mid_b)[-length(mid_b)] + 1L)
+    Q_years_lost[ids_b] <- Q_years_lost[ids_b] +
+      rest_of_block[id_start[ids_b] + start_b - 1L] *
+        rec$Q_mat[cbind(first, s_vec[rows[first]])]
+
+    # A row before the block counts the whole block, and a row in it the
+    # rest of the block from it on.
+    weight <- at_risk[rows] *
+      rest_of_block[rows - pos[rows] + pmax(pos[rows], rep(start_b, mid_b))]
+
+    cl <- clever_fun(rec, rows, s_vec[rows])
+    clever[rows, ] <- clever[rows, ] + weight * (cl$clever1 - cl$clever0)
+    if (clever_by_state) {
+      for (s in seq_len(S)) {
+        cl <- clever_fun(rec, rows, rep(s, length(rows)))
+        clever_list[[s]][rows, ] <- clever_list[[s]][rows, ] +
+          weight * (cl$clever1 - cl$clever0)
       }
     }
   }
 
-  out[]
+  out <- list(Q = Q_years_lost[id_of_row])
+  for (nm in all_names) {
+    out[[paste0("clever.Q.years.lost.", nm)]] <- clever[, nm]
+    if (clever_by_state) {
+      for (s in seq_len(S)) {
+        out[[paste0("clever.Q.years.lost.", nm, ".", s)]] <-
+          clever_list[[s]][, nm]
+      }
+    }
+  }
+  out
 }

@@ -41,7 +41,7 @@ test_that(".compute_q_clever() counts recurrent events beyond the capped state",
   )
 
   out <- .compute_q_clever(
-    dt_id = dt_id,
+    dt = dt_id,
     states = states,
     process_types = list(Z = "recurrent", D = "terminal"),
     parameter = "Z"

@@ -494,19 +494,23 @@ tmle_estimate <- function(
 
     setkey(tmp.long, id, time)
 
-    dt_list <- split(
-      tmp.long[,
-        !(names(tmp.long) %in%
-          c("Q", grep(clever.Q.label, names(tmp.long), value = TRUE))),
-        with = FALSE
-      ],
-      by = "id",
-      keep.by = TRUE
-    )
+    # One chunk of consecutive ids per worker, with only the columns the
+    # recursion reads.
+    inputs <- tmp.long[,
+      .q_clever_inputs(tmp.long, states, P.prefix),
+      with = FALSE
+    ]
+    id.chunks <- .chunks(unique(inputs[["id"]]), .n_workers())
+    chunks <- if (length(id.chunks) == 1) {
+      list(inputs)
+    } else {
+      lapply(id.chunks, function(ids) inputs[id %in% ids])
+    }
+    rm(inputs)
 
-    dt_list <- .parallel_lapply(
-      dt_list,
-      .compute_q_clever,
+    q.cols <- .parallel_lapply(
+      chunks,
+      .q_clever_columns,
       states = states,
       process_types = process.types,
       p_prefix = P.prefix,
@@ -516,8 +520,15 @@ tmle_estimate <- function(
       years_lost_tau = initial_fit$tau,
       clever_by_state = target_by_state
     )
-
-    tmp.long <- rbindlist(dt_list)
+    rm(chunks)
+    for (name in names(q.cols[[1]])) {
+      set(
+        tmp.long,
+        j = name,
+        value = unlist(lapply(q.cols, `[[`, name), use.names = FALSE)
+      )
+    }
+    rm(q.cols)
 
     #-- current estimator for target parameter:
     target.est <- mean(tmp.long[, Q[1], by = "id"][[2]])

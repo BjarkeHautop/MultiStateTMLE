@@ -16,7 +16,7 @@ test_that(".compute_q_clever() reproduces the discrete-time cumulative incidence
   states <- data.table::data.table(state = 1L)
 
   out <- .compute_q_clever(
-    dt_id = dt_id,
+    dt = dt_id,
     states = states,
     process_types = list(D = "terminal")
   )
@@ -37,7 +37,7 @@ test_that(".compute_q_clever(): clever covariates match the analytic recursion",
   states <- data.table::data.table(state = 1L)
 
   out <- .compute_q_clever(
-    dt_id = dt_id,
+    dt = dt_id,
     states = states,
     process_types = list(D = "terminal")
   )
@@ -68,7 +68,7 @@ test_that(".compute_q_clever(): clever covariate for a mediator process matches 
   )
 
   out <- .compute_q_clever(
-    dt_id = dt_id,
+    dt = dt_id,
     states = states,
     process_types = list(Z = "recurrent", D = "terminal"),
     parameter = "D"
@@ -93,7 +93,7 @@ test_that(".compute_q_clever() returns Q = 0 with a warning when no hazard colum
   states <- data.table::data.table(state = 1L)
 
   expect_warning(
-    out <- .compute_q_clever(dt_id = dt_id, states = states),
+    out <- .compute_q_clever(dt = dt_id, states = states),
     "No hazard columns found"
   )
 
@@ -109,7 +109,7 @@ test_that(".compute_q_clever() errors on empty input", {
   )
 
   expect_error(
-    .compute_q_clever(dt_id = dt_id, states = states),
+    .compute_q_clever(dt = dt_id, states = states),
     "at least one row"
   )
 })
@@ -127,7 +127,7 @@ test_that(".compute_q_clever() integrates the step-function risk up to tau", {
   states <- data.table::data.table(state = 1L)
   years_lost <- function(...) {
     .compute_q_clever(
-      dt_id = data.table::copy(dt_id),
+      dt = data.table::copy(dt_id),
       states = states,
       process_types = list(D = "terminal"),
       get_years_lost = TRUE,
