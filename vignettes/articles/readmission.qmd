@@ -192,6 +192,10 @@ curve <- intervention_curve(
 curve
 ```
 
+Plotting the estimated risk of death against the expected number of
+readmissions, both within 3 years, shows how the two move together as the
+intervention varies. The bars are 95% confidence intervals:
+
 ```{r}
 #| label: intervention-plot
 #| fig-alt: >
@@ -226,12 +230,6 @@ arrows(
 
 If all readmissions could be prevented, the risk of death would fall from
 `{r} round(coef(observed), 3)` to `{r} round(ce$estimate[1], 3)`.
-
-::: {.callout-warning title="Scaling up"}
-Factors above 1 are allowed too. But each readmission increases the hazard of
-the next, so the expected number of readmissions grows fast with the factor, and
-estimates that far from the observed data are imprecise. We therefore stop at 1.
-:::
 
 ## Calibrating to Fewer Readmissions
 

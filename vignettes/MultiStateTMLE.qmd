@@ -421,13 +421,3 @@ check
 All intervals cover the true values. The contrasts are estimated less precisely
 than the risks, since each one compares two arms of about 100 patients.
 :::
-
-# Next Steps
-
-- `risk()` and `years_lost()` can take several events, as in
-  `risk(death, illness)`, and can be restricted to events occurring in certain
-  states, as in `risk(death, when = ~ illness == 0)`. For recurrent events they
-  give the expected number of events, or the risk of a first event with
-  `only_first = TRUE`. See `?"target-parameters"`.
-- For simulating event history data and computing true values under
-  interventions, see [simevent](https://github.com/BjarkeHautop/simevent).
