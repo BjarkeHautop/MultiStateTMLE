@@ -466,22 +466,48 @@ tmle_estimate <- function(
     1
   }
 
-  # Per-individual score of process jj, with the hazards perturbed by eps
-  # (along the clever covariate if target_by_state).
-  score <- function(jj, eps = 0) {
+  # Per-individual score of process jj.
+  score <- function(jj) {
     name.jj <- process.names[jj]
-    clever <- tmp.long[[paste0(clever.Q.label, name.jj)]]
-    fluct <- if (target_by_state) exp(eps * clever) else exp(eps)
     s <- alpha.factor(jj) *
       tmp.long[["clever.weight"]] *
       tmp.long[["clever.weight.alpha"]] *
-      clever *
+      tmp.long[[paste0(clever.Q.label, name.jj)]] *
       ((tmp.long[["delta"]] == process.deltas[jj]) -
         tmp.long[[paste0("at.risk.", name.jj)]] *
-          tmp.long[[paste0("P.", name.jj)]] *
-          fluct)
+          tmp.long[[paste0("P.", name.jj)]])
     keep <- tmp.long[["at.risk"]] == 1
     rowsum(s[keep], tmp.long[["id"]][keep], reorder = FALSE)[, 1]
+  }
+
+  # The eps at which the mean score of process jj is zero once its hazards
+  # are multiplied by fluct = exp(eps), or exp(eps * clever) if
+  # target_by_state. Summed over the rows the score is
+  # sum(w * (dN - dLambda * fluct)): with the same fluct in every row its
+  # root is log(sum(w * dN) / sum(w * dLambda)), else it is solved for
+  # numerically.
+  solve_eps <- function(jj) {
+    name.jj <- process.names[jj]
+    keep <- tmp.long[["at.risk"]] == 1
+    clever <- tmp.long[[paste0(clever.Q.label, name.jj)]][keep]
+    w <- (alpha.factor(jj) *
+      tmp.long[["clever.weight"]] *
+      tmp.long[["clever.weight.alpha"]])[keep] *
+      clever
+    d.n <- (tmp.long[["delta"]] == process.deltas[jj])[keep]
+    d.lambda <- (tmp.long[[paste0("at.risk.", name.jj)]] *
+      tmp.long[[paste0("P.", name.jj)]])[keep]
+    if (!target_by_state) {
+      ratio <- sum(w * d.n) / sum(w * d.lambda)
+      if (is.finite(ratio) && ratio > 0) {
+        return(log(ratio))
+      }
+    }
+    n.ids <- length(unique(tmp.long[["id"]][keep]))
+    nleqslv(0, function(eps) {
+      fluct <- if (target_by_state) exp(eps * clever) else exp(eps)
+      sum(w * (d.n - d.lambda * fluct)) / n.ids
+    })$x
   }
 
   for (iter in 1:max_iter) {
@@ -577,7 +603,7 @@ tmle_estimate <- function(
 
     for (process.jj in clever.ids) {
       name.jj <- process.names[process.jj]
-      eps.jj <- nleqslv(0, function(eps) mean(score(process.jj, eps)))$x
+      eps.jj <- solve_eps(process.jj)
       if (verbose) {
         message("eps.", name.jj, " = ", eps.jj)
       }
