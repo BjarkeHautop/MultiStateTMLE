@@ -100,6 +100,7 @@ intervention_curve <- function(
   )
   .assert_a(a, initial_fit)
   control <- .tmle_control(control)
+  .assert_reduced_weights(control, initial_fit, a)
   checkmate::assert_flag(verbose)
 
   n <- initial_fit$n

@@ -1,6 +1,9 @@
 # Defaults for the `control` argument of fit_initial().
 .fit_control_defaults <- list(
-  use_exponential = FALSE
+  use_exponential = FALSE,
+  reduced_weights = "none",
+  reduced_censoring = NULL,
+  sl_library = c("SL.mean", "SL.glm", "SL.glm.interaction", "SL.gam")
 )
 
 # Defaults for the `control` argument of tmle_estimate().
@@ -11,7 +14,8 @@
   conv_const = 1,
   max_iter = 10,
   min_iter = 0,
-  truncate_weights = Inf
+  truncate_weights = Inf,
+  reduced_weights = FALSE
 )
 
 # Validate the `control` argument of tmle_estimate() and fill in its
@@ -46,6 +50,10 @@
     control$truncate_weights,
     lower = .Machine$double.eps,
     .var.name = "control$truncate_weights"
+  )
+  checkmate::assert_flag(
+    control$reduced_weights,
+    .var.name = "control$reduced_weights"
   )
   control
 }

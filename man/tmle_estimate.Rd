@@ -46,6 +46,10 @@ absolute mean of the efficient influence curve falls below
 convergence.
 \item \code{truncate_weights} (\code{Inf}): positive number at which the clever
 weights of the intervention are truncated. \code{Inf} is no truncation.
+\item \code{reduced_weights} (\code{FALSE}): experimental. If \code{TRUE}, use the reduced
+clever weights prepared by \code{\link[=fit_initial]{fit_initial()}} with its
+\code{control$reduced_weights} (see Reduced weights there) in place of the
+censoring and treatment weights. With a \code{treatment_model}, needs \code{a}.
 }}
 
 \item{verbose}{Logical. If \code{TRUE}, print progress.}
@@ -77,6 +81,8 @@ and \code{q100}) over individuals of each individual's maximal
 product \code{total}, the weight entering the targeting step (rows), as
 a positivity diagnostic. The intervention weights are those after
 truncation, and the treatment weights are 1 when \code{a} is not given.
+With \code{control$reduced_weights}, \code{total} is the product of the
+intervention and reduced weights.
 \item \code{n_truncated}: the number of individuals whose initial intervention
 weight was truncated (0 if \code{control$truncate_weights = Inf}).
 }

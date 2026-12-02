@@ -59,6 +59,15 @@ with \code{fit = "hal"}.}
 \item \code{use_exponential} (\code{FALSE}): if \code{TRUE}, always transform the hazard
 increments \code{dH} to probabilities \code{1 - exp(-dH)}. Otherwise this is
 only done if some increments exceed 1.
+\item \code{reduced_weights} (\code{"none"}): experimental. Also prepare reduced
+clever weights, for \code{control$reduced_weights} in \code{\link[=tmle_estimate]{tmle_estimate()}},
+see Reduced weights. \code{"regression"} or \code{"aj"}.
+\item \code{reduced_censoring} (\code{NULL}): for \code{reduced_weights = "aj"}, the
+censoring model on the reduced state, a formula such as
+\code{censoring ~ treatment + illness} using only variables of the hazard
+models of the other processes.
+\item \code{sl_library} (\code{c("SL.mean", "SL.glm", "SL.glm.interaction", "SL.gam")}): for \code{reduced_weights = "regression"}, the
+SuperLearner library, such as one with \code{"SL.hal9001"} added.
 }}
 
 \item{hal_control}{A named list of settings for processes fitted with
@@ -154,6 +163,26 @@ the hazards of all its processes, as in
 
 Only values that change at the events of the modelled processes can be
 used, as the state space holds the whole history the hazards depend on.
+}
+
+\section{Reduced weights}{
+
+The clever weight of the targeting step is the inverse probability of
+remaining uncensored (times the inverse probability of the treatment arm
+given \code{a} in \code{\link[=tmle_estimate]{tmle_estimate()}}). When the censoring hazard depends on
+more than the hazards of the other processes do, the reduced weight
+replaces it by its expectation given the reduced state, the history those
+hazards depend on, which can be less variable. It is experimental, and
+computed by:
+\itemize{
+\item \code{"regression"}: a SuperLearner regression of the weight on the reduced
+state and the time, among the rows with a positive weight. Needs the
+SuperLearner package.
+\item \code{"aj"}: the ratio of the probabilities of each individual's reduced
+state without censoring and under the censoring model
+\code{reduced_censoring}, given their baseline covariates, by Aalen-Johansen
+propagation over the state space. Not supported with \code{fit = "hal"}.
+}
 }
 
 \examples{

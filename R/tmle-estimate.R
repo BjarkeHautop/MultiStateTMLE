@@ -39,6 +39,10 @@
 #'     convergence.
 #'   * `truncate_weights` (`Inf`): positive number at which the clever
 #'     weights of the intervention are truncated. `Inf` is no truncation.
+#'   * `reduced_weights` (`FALSE`): experimental. If `TRUE`, use the reduced
+#'     clever weights prepared by [fit_initial()] with its
+#'     `control$reduced_weights` (see Reduced weights there) in place of the
+#'     censoring and treatment weights. With a `treatment_model`, needs `a`.
 #' @param verbose Logical. If `TRUE`, print progress.
 #'
 #' @section Parallel computation:
@@ -70,6 +74,8 @@
 #'       product `total`, the weight entering the targeting step (rows), as
 #'       a positivity diagnostic. The intervention weights are those after
 #'       truncation, and the treatment weights are 1 when `a` is not given.
+#'       With `control$reduced_weights`, `total` is the product of the
+#'       intervention and reduced weights.
 #'     * `n_truncated`: the number of individuals whose initial intervention
 #'       weight was truncated (0 if `control$truncate_weights = Inf`).
 #'
@@ -151,6 +157,7 @@ tmle_estimate <- function(
   .assert_intervention(intervention, initial_fit)
   .assert_a(a, initial_fit)
   control <- .tmle_control(control)
+  .assert_reduced_weights(control, initial_fit, a)
   checkmate::assert_flag(verbose)
 
   if (!is.null(intervention) && intervention$type == "calibrate") {
@@ -391,6 +398,9 @@ tmle_estimate <- function(
     tmp.long[, clever.weight := tmp.long[[a.weight.col]]]
   } else {
     a.weights <- rep(1, 4)
+  }
+  if (control$reduced_weights) {
+    tmp.long[, clever.weight := tmp.long[[.reduced_weight_column(a)]]]
   }
 
   weights <- rbind(

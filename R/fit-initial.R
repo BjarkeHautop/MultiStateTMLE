@@ -40,6 +40,16 @@
 #'   * `use_exponential` (`FALSE`): if `TRUE`, always transform the hazard
 #'     increments `dH` to probabilities `1 - exp(-dH)`. Otherwise this is
 #'     only done if some increments exceed 1.
+#'   * `reduced_weights` (`"none"`): experimental. Also prepare reduced
+#'     clever weights, for `control$reduced_weights` in [tmle_estimate()],
+#'     see Reduced weights. `"regression"` or `"aj"`.
+#'   * `reduced_censoring` (`NULL`): for `reduced_weights = "aj"`, the
+#'     censoring model on the reduced state, a formula such as
+#'     `censoring ~ treatment + illness` using only variables of the hazard
+#'     models of the other processes.
+#'   * `sl_library` (`c("SL.mean", "SL.glm", "SL.glm.interaction",
+#'     "SL.gam")`): for `reduced_weights = "regression"`, the
+#'     SuperLearner library, such as one with `"SL.hal9001"` added.
 #' @param hal_control A named list of settings for processes fitted with
 #'   `fit = "hal"`, see Details.
 #' @param verbose Logical. If `TRUE`, print model fits and progress.
@@ -80,6 +90,22 @@
 #'
 #' Only values that change at the events of the modelled processes can be
 #' used, as the state space holds the whole history the hazards depend on.
+#'
+#' @section Reduced weights:
+#' The clever weight of the targeting step is the inverse probability of
+#' remaining uncensored (times the inverse probability of the treatment arm
+#' given `a` in [tmle_estimate()]). When the censoring hazard depends on
+#' more than the hazards of the other processes do, the reduced weight
+#' replaces it by its expectation given the reduced state, the history those
+#' hazards depend on, which can be less variable. It is experimental, and
+#' computed by:
+#' * `"regression"`: a SuperLearner regression of the weight on the reduced
+#'   state and the time, among the rows with a positive weight. Needs the
+#'   SuperLearner package.
+#' * `"aj"`: the ratio of the probabilities of each individual's reduced
+#'   state without censoring and under the censoring model
+#'   `reduced_censoring`, given their baseline covariates, by Aalen-Johansen
+#'   propagation over the state space. Not supported with `fit = "hal"`.
 #'
 #' @details
 #' HAL fits are experimental and require a `fit.hal()` function to be
@@ -363,6 +389,7 @@ fit_initial <- function(
     .var.name = "control$use_exponential"
   )
   use_exponential <- control$use_exponential
+  reduced_weights <- control$reduced_weights
   checkmate::assert_list(hal_control, names = "unique")
   checkmate::assert_subset(names(hal_control), names(.hal_control_defaults))
   checkmate::assert_flag(verbose)
@@ -485,6 +512,25 @@ fit_initial <- function(
     varnames <- unique(c(varnames, A0.name))
   }
 
+  # The reduced state: the variables the hazards of the processes other
+  # than censoring depend on, for the reduced clever weights.
+  reduced.vars <- unique(c(
+    setdiff(
+      .model_variables(
+        fit_types[targets],
+        at.risks[intersect(names(at.risks), targets)]
+      ),
+      T.names
+    ),
+    T.processes,
+    rule.processes,
+    state.var.names,
+    .state_variable_covariates(state_variables),
+    T.names,
+    A0.name
+  ))
+  .check_reduced_control(control, reduced.vars, process.names, any.hal)
+
   #-- the history of each individual at each event
   if (typeof(dt[["time"]]) != "double") {
     warning("The time column is not numeric and will be converted.")
@@ -511,14 +557,18 @@ fit_initial <- function(
     lapply(fit_types, `[[`, "limit")
   )
   needed <- .needed_counts(jump.specs, count.upper)
+  # The counts used by the models, and by the reduced censoring model.
+  count.models <- lapply(inputs$fit_types, `[[`, "model")
+  if (reduced_weights == "aj") {
+    count.models[[.reduced_censoring_name]] <- stats::as.formula(
+      call("~", control$reduced_censoring[[length(control$reduced_censoring)]]),
+      env = environment(control$reduced_censoring)
+    )
+  }
   count.caps <- .count_caps(
     dt,
     state.processes,
-    .count_uses(
-      lapply(inputs$fit_types, `[[`, "model"),
-      at.risks,
-      state.processes
-    ),
+    .count_uses(count.models, at.risks, state.processes),
     count.upper,
     observed = .max_counts(dt, state.processes, state.deltas),
     needed = needed
@@ -541,13 +591,23 @@ fit_initial <- function(
     depend_time,
     verbose
   )
+  # The reduced censoring model is predicted in each state along with the
+  # other processes, and its columns removed once the weights are computed.
+  reduced.cens <- list()
+  if (reduced_weights == "aj") {
+    reduced.cens <- .fit_reduced_censoring(
+      dt,
+      control$reduced_censoring,
+      verbose
+    )
+  }
 
   #-- the data expanded to all event times up to tau
   unique.times <- sort(unique(dt[["time"]]))
   unique.times <- unique.times[unique.times <= tau]
   tmp.long <- .expand_to_grid(
     dt,
-    lapply(cox, `[[`, "hazard"),
+    lapply(c(cox, reduced.cens), `[[`, "hazard"),
     varnames,
     unique.times
   )
@@ -677,14 +737,44 @@ fit_initial <- function(
       aa,
       intervene.A0,
       A0.name,
-      targets,
-      cox,
+      c(targets, names(reduced.cens)),
+      c(cox, reduced.cens),
       hal,
       at.risks,
       depend.matrix,
       varnames,
       verbose
     )
+  }
+
+  #-- the reduced clever weights by regression
+  if (reduced_weights == "regression") {
+    features <- .reduced_state_features(
+      tmp.long,
+      reduced.vars,
+      count.caps,
+      A0.name
+    )
+    for (aa in if (intervene.A0) arms) {
+      tmp.long <- .reduced_weights_regression(
+        tmp.long,
+        paste0("clever.weight.a", aa),
+        .reduced_weight_column(aa),
+        features,
+        control$sl_library,
+        verbose
+      )
+    }
+    if (!intervene.A0) {
+      tmp.long <- .reduced_weights_regression(
+        tmp.long,
+        "clever.weight",
+        .reduced_weight_column(),
+        features,
+        control$sl_library,
+        verbose
+      )
+    }
   }
 
   for (name.P in names(tmp.long)[startsWith(names(tmp.long), "P.")]) {
@@ -733,6 +823,31 @@ fit_initial <- function(
     if (any.hal) NULL else count.caps
   )
 
+  #-- the reduced clever weights by Aalen-Johansen propagation
+  if (reduced_weights == "aj") {
+    for (aa in if (intervene.A0) arms else 1) {
+      linked$tmp.long <- .reduced_weights_aj(
+        linked$tmp.long,
+        linked$depend.matrix,
+        targets,
+        process.types,
+        aa,
+        intervene.A0,
+        .reduced_weight_column(if (intervene.A0) aa)
+      )
+    }
+    reduced.cols <- grep(
+      paste0(
+        "^(P|d?hazard)[.](a[01][.])?",
+        .reduced_censoring_name,
+        "([.][0-9]+)?$"
+      ),
+      names(linked$tmp.long),
+      value = TRUE
+    )
+    linked$tmp.long[, (reduced.cols) := NULL]
+  }
+
   processes <- data.table(
     name = process.names,
     delta = process.deltas,
@@ -763,6 +878,7 @@ fit_initial <- function(
       at_risks = at.risks,
       count_caps = count.caps,
       count_upper = count.upper,
+      reduced_weights = reduced_weights,
       cox_fits = lapply(cox, function(x) .detach_cox_env(x$fit))
     ),
     class = "initial_fit"

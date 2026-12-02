@@ -29,8 +29,10 @@ Imports:
     survival,
     utils
 Suggests:
+    gam,
     quarto,
     simevent (>= 0.1.1.9002),
+    SuperLearner,
     testthat (>= 3.0.0),
     withr
 VignetteBuilder: quarto
