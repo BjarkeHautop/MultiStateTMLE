@@ -815,15 +815,12 @@ tmle_estimate <- function(
       call. = FALSE
     )
   }
-  treated <- tmp.long[["A0.obs"]] == 1
+  treated <- which(tmp.long[["A0.obs"]] == 1)
   for (col1 in grep("^P[.]a1[.]", names(tmp.long), value = TRUE)) {
     rest <- substring(col1, nchar("P.a1.") + 1)
-    col0 <- paste0("P.a0.", rest)
-    set(
-      tmp.long,
-      j = paste0("P.", rest),
-      value = ifelse(treated, tmp.long[[col1]], tmp.long[[col0]])
-    )
+    value <- tmp.long[[paste0("P.a0.", rest)]]
+    value[treated] <- tmp.long[[col1]][treated]
+    set(tmp.long, j = paste0("P.", rest), value = value)
   }
   set(tmp.long, j = treatment.name, value = tmp.long[["A0.obs"]])
   invisible(tmp.long)
