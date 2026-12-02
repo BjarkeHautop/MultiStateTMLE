@@ -15,3 +15,5 @@ usage/
 test/
 simulations/
 extra/
+_quarto/*
+!_quarto/_freeze/

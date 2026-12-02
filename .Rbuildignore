@@ -8,9 +8,7 @@
 ^dev-notes$
 ^TODO\.md$
 ^.*\.Rproj$
-^_pkgdown\.yml$
 ^docs$
-^pkgdown$
 ^vignettes/\.quarto$
 ^\.pre-commit-config\.yaml$
 ^\.github$
@@ -25,3 +23,5 @@
 ^\.claude$
 ^scratch$
 ^vignettes/articles$
+^_quarto$
+^_quartodown$
