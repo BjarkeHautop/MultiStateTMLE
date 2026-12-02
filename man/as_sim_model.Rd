@@ -26,10 +26,13 @@ is known. The process types and limits are taken from the fit.
 Covariates are resampled from \code{data}, one row per individual. A process
 that a hazard depends on enters it as in the fit, through the terms of
 its number of jumps so far. A process that jumps at most once in the data
-(type \code{"one_jump"}) can jump at most once in the simulation too.
+(type \code{"one_jump"}) can jump at most once in the simulation too. Each of
+the fit's \code{state_variables} becomes a \code{\link[simevent:sim_mark]{simevent::sim_mark()}} that starts
+at its \code{start} and is set by its rules, so the simulated data has a column
+with its value after each event, which \code{\link[=fit_initial]{fit_initial()}} ignores.
 
-Fits with an \code{at_risk} condition in a \code{\link[=hazard_model]{hazard_model()}}, with
-\code{event_time()} covariates, or with \code{state_variables}, are not supported.
+Fits with an \code{at_risk} condition in a \code{\link[=hazard_model]{hazard_model()}}, or with
+\code{event_time()} covariates, are not supported.
 }
 \examples{
 \donttest{

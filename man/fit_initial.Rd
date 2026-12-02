@@ -109,9 +109,9 @@ specifications, built from \code{cut_one_way}, \code{cut_tk}, \code{cut_tk_value
 \code{penalize_time} (\code{FALSE}) and \code{verbose} (\code{FALSE}), with defaults in
 parentheses.
 
-Columns of \code{data} named after a process, such as the event counts that
-\code{\link[simevent:simulate_events]{simevent::simulate_events()}} adds, are ignored: the counts are
-recomputed from \code{event}.
+Columns of \code{data} named after a process or a state variable, such as the
+event counts and marks that \code{\link[simevent:simulate_events]{simevent::simulate_events()}} adds, are
+ignored: their values are recomputed from \code{event}.
 }
 \section{Parallel computation}{
 

@@ -9,10 +9,13 @@
 #' Covariates are resampled from `data`, one row per individual. A process
 #' that a hazard depends on enters it as in the fit, through the terms of
 #' its number of jumps so far. A process that jumps at most once in the data
-#' (type `"one_jump"`) can jump at most once in the simulation too.
+#' (type `"one_jump"`) can jump at most once in the simulation too. Each of
+#' the fit's `state_variables` becomes a [simevent::sim_mark()] that starts
+#' at its `start` and is set by its rules, so the simulated data has a column
+#' with its value after each event, which [fit_initial()] ignores.
 #'
-#' Fits with an `at_risk` condition in a [hazard_model()], with
-#' `event_time()` covariates, or with `state_variables`, are not supported.
+#' Fits with an `at_risk` condition in a [hazard_model()], or with
+#' `event_time()` covariates, are not supported.
 #'
 #' @param fit An initial fit, as returned by [fit_initial()].
 #' @param data The `data` that `fit` was fitted to, to resample covariates
@@ -58,20 +61,16 @@ as_sim_model <- function(fit, data) {
       "."
     )
   }
-  if (length(fit$state_variables) > 0) {
-    stop(
-      "as_sim_model() can't simulate a fit with state variables (",
-      paste(names(fit$state_variables), collapse = ", "),
-      "), which simevent has no counterpart for."
-    )
-  }
   # Variables of the fits that are neither data columns nor processes are
   # the jump time variables T.<name> of event_time().
   fit_vars <- unique(unlist(lapply(
     fit$cox_fits,
     function(cox) all.vars(stats::delete.response(stats::terms(cox)))
   )))
-  unknown <- setdiff(fit_vars, c(names(data), processes$name))
+  unknown <- setdiff(
+    fit_vars,
+    c(names(data), processes$name, names(fit$state_variables))
+  )
   if (length(unknown) > 0) {
     stop(
       "as_sim_model() can't simulate a fit with event_time() covariates (",
@@ -102,12 +101,66 @@ as_sim_model <- function(fit, data) {
     limits <- numeric()
   }
 
-  simevent::sim_model_from_fits(
+  transient <- names(types)[types == "transient"]
+  model <- simevent::sim_model_from_fits(
     lapply(fit$cox_fits, .factor_terms_as_indicators),
     data,
     types,
-    limits
+    limits,
+    marks = Map(
+      .state_variable_mark,
+      fit$state_variables,
+      names(fit$state_variables),
+      MoreArgs = list(transient = transient)
+    )
   )
+  model
+}
+
+# The simevent::sim_mark() of state variable `variable` (named `name`):
+# drawn at its start, and set by the rule of each process in `transient`
+# that fires. Rules for terminal processes are left out, as follow-up ends
+# at their events.
+.state_variable_mark <- function(variable, name, transient) {
+  update <- intersect(names(variable$rules), transient)
+  if (length(update) == 0) {
+    stop(
+      "as_sim_model() can't simulate the state variable ",
+      name,
+      ", which only has rules for processes that end follow-up.",
+      call. = FALSE
+    )
+  }
+  draw <- function(value, event) {
+    for (process in unique(event)) {
+      jumps <- event == process
+      value[jumps] <- .apply_rule(variable, name, process, value[jumps])
+    }
+    value
+  }
+  simevent::sim_mark(
+    init = .state_variable_init(variable$start),
+    update = update,
+    draw = draw
+  )
+}
+
+# A simevent::sim_mark() init function giving `start` for each of N
+# individuals: a number, or a formula of covariates, which become the
+# arguments of the function.
+.state_variable_init <- function(start) {
+  if (is.numeric(start)) {
+    return(function(N) rep(start, N))
+  }
+  covariates <- all.vars(start)
+  init <- function() NULL
+  formals(init) <- c(
+    alist(N = ),
+    stats::setNames(rep(alist(x = ), length(covariates)), covariates)
+  )
+  body(init) <- bquote(rep_len(as.numeric(.(start[[2]])), N))
+  environment(init) <- environment(start)
+  init
 }
 
 # A Cox fit with the coefficients of each level of a factor term, such as

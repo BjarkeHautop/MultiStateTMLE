@@ -213,9 +213,6 @@ print.state_variable <- function(x, ...) {
     if (name %in% processes) {
       stop(what, " has the name of a process.", call. = FALSE)
     }
-    if (name %in% columns) {
-      stop(what, " has the name of a column of data.", call. = FALSE)
-    }
     if (
       name %in% .reserved_names || any(startsWith(name, .reserved_prefixes))
     ) {

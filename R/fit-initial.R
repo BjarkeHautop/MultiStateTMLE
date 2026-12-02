@@ -93,9 +93,9 @@
 #' `penalize_time` (`FALSE`) and `verbose` (`FALSE`), with defaults in
 #' parentheses.
 #'
-#' Columns of `data` named after a process, such as the event counts that
-#' [simevent::simulate_events()] adds, are ignored: the counts are
-#' recomputed from `event`.
+#' Columns of `data` named after a process or a state variable, such as the
+#' event counts and marks that [simevent::simulate_events()] adds, are
+#' ignored: their values are recomputed from `event`.
 #'
 #' @return An object of class `initial_fit`, a list with elements:
 #'   * `n`: the number of individuals.
@@ -230,10 +230,13 @@ fit_initial <- function(
   others <- names(models) != censoring
   codes[others] <- seq_len(sum(others))
 
-  # Process count columns, as added by simevent, are recomputed from the
-  # events.
+  # Process count and state variable columns, as added by simevent, are
+  # recomputed from the events.
   data <- as.data.frame(data)
-  data <- data[, setdiff(names(data), c(names(models), "delta")), drop = FALSE]
+  data <- data[,
+    setdiff(names(data), c(names(models), names(state_variables), "delta")),
+    drop = FALSE
+  ]
   data[["delta"]] <- unname(codes[events])
   data[["event"]] <- NULL
   .check_state_variables(

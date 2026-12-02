@@ -165,10 +165,6 @@ test_that("fit_initial() checks the state variables", {
     "name of a process"
   )
   expect_error(
-    fit_with(list(biomarker = state_variable(0, illness = 1))),
-    "name of a column of data"
-  )
-  expect_error(
     fit_with(list(state = state_variable(0, illness = 1))),
     "used internally"
   )
@@ -208,19 +204,20 @@ test_that("fit_initial() checks the state variables", {
   )
 })
 
-test_that("as_sim_model() refuses fits with state variables", {
-  skip_if_not_installed("simevent")
-  fit <- fit_initial(
-    fixture.data(40),
-    models = list(
-      hazard_model(illness ~ biomarker, limit = 1),
-      death ~ biomarker + ill,
-      censoring ~ biomarker
-    ),
-    tau = 1,
-    state_variables = list(ill = state_variable(0, illness = 1))
+test_that("fit_initial() ignores a column named after a state variable", {
+  models <- list(
+    hazard_model(illness ~ biomarker, limit = 1),
+    death ~ biomarker + ill,
+    censoring ~ biomarker
   )
-  expect_error(as_sim_model(fit, fixture.data(40)), "state variables")
+  ill <- list(ill = state_variable(0, illness = 1))
+  data <- fixture.data(40)
+  with_column <- data
+  with_column$ill <- 5
+  expect_equal(
+    fit_initial(with_column, models, tau = 1, state_variables = ill)$tmp_long,
+    fit_initial(data, models, tau = 1, state_variables = ill)$tmp_long
+  )
 })
 
 # Treatment that is stopped (Nz) and restarted (Nl), alternately: whether it

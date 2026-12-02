@@ -30,7 +30,7 @@ Imports:
     utils
 Suggests:
     quarto,
-    simevent (>= 0.1.1.9001),
+    simevent (>= 0.1.1.9002),
     testthat (>= 3.0.0),
     withr
 VignetteBuilder: quarto
