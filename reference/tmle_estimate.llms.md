@@ -43,7 +43,7 @@ An object of class `tmle_estimate`, a list with elements:
 
   - `iter`, `eic_solved_at` and `converged`: vectors, named by target process, of the number of iterations, the absolute mean of the efficient influence curve, and whether the iterations converged. A warning is given if they did not. Each iteration checks convergence before updating, so a converged fit made `iter - 1` targeting steps: `iter = 1` means the initial fit already met the criterion and was not updated.
 
-  - `weights`: a matrix with the quantiles (columns `q50`, `q90`, `q99` and `q100`) over individuals of each individual’s maximal `intervention`, `censoring` and `treatment` weight, and of their product `total`, the weight entering the targeting step (rows), as a positivity diagnostic. The intervention weights are those after truncation, and the treatment weights are 1 when `a` is not given.
+  - `weights`: a matrix with the quantiles (columns `q50`, `q90`, `q99` and `q100`) over individuals of each individual’s maximal `intervention`, `censoring` and `treatment` weight, and of their product `total`, the weight entering the targeting step (rows), as a positivity diagnostic. The intervention weights are those after truncation, and the treatment weights are 1 when `a` is not given. With `control$reduced_weights`, `total` is the product of the intervention and reduced weights.
 
   - `n_truncated`: the number of individuals whose initial intervention weight was truncated (0 if `control$truncate_weights = Inf`).
 

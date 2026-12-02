@@ -437,6 +437,9 @@ Optional baseline treatment value (<code>0</code> or <code>1</code>) to interven
 <li>
 <p><code>truncate_weights</code> (<code>Inf</code>): positive number at which the clever weights of the intervention are truncated. <code>Inf</code> is no truncation.</p>
 </li>
+<li>
+<p><code>reduced_weights</code> (<code>FALSE</code>): experimental. If <code>TRUE</code>, use the reduced clever weights prepared by <code><a class="quartodown-tip-ref" data-quartodown-tip="t2" href="./fit_initial.html">fit_initial</a>()</code> with its <code>control$reduced_weights</code> (see Reduced weights there) in place of the censoring and treatment weights. With a <code>treatment_model</code>, needs <code>a</code>.</p>
+</li>
 </ul>
 </td>
 </tr>
@@ -472,7 +475,7 @@ Logical. If <code>TRUE</code>, print progress.
 <p><code>iter</code>, <code>eic_solved_at</code> and <code>converged</code>: vectors, named by target process, of the number of iterations, the absolute mean of the efficient influence curve, and whether the iterations converged. A warning is given if they did not. Each iteration checks convergence before updating, so a converged fit made <code>iter - 1</code> targeting steps: <code>iter = 1</code> means the initial fit already met the criterion and was not updated.</p>
 </li>
 <li>
-<p><code>weights</code>: a matrix with the quantiles (columns <code>q50</code>, <code>q90</code>, <code>q99</code> and <code>q100</code>) over individuals of each individual’s maximal <code>intervention</code>, <code>censoring</code> and <code>treatment</code> weight, and of their product <code>total</code>, the weight entering the targeting step (rows), as a positivity diagnostic. The intervention weights are those after truncation, and the treatment weights are 1 when <code>a</code> is not given.</p>
+<p><code>weights</code>: a matrix with the quantiles (columns <code>q50</code>, <code>q90</code>, <code>q99</code> and <code>q100</code>) over individuals of each individual’s maximal <code>intervention</code>, <code>censoring</code> and <code>treatment</code> weight, and of their product <code>total</code>, the weight entering the targeting step (rows), as a positivity diagnostic. The intervention weights are those after truncation, and the treatment weights are 1 when <code>a</code> is not given. With <code>control$reduced_weights</code>, <code>total</code> is the product of the intervention and reduced weights.</p>
 </li>
 <li>
 <p><code>n_truncated</code>: the number of individuals whose initial intervention weight was truncated (0 if <code>control$truncate_weights = Inf</code>).</p>

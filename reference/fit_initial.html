@@ -341,6 +341,7 @@ visitors who prefer it, before Quarto reads the stored choice.
   <li><a href="#parallel-computation" id="toc-parallel-computation" class="nav-link" data-scroll-target="#parallel-computation">Parallel computation</a></li>
   <li><a href="#counts" id="toc-counts" class="nav-link" data-scroll-target="#counts">Counts</a></li>
   <li><a href="#marks" id="toc-marks" class="nav-link" data-scroll-target="#marks">Marks</a></li>
+  <li><a href="#reduced-weights" id="toc-reduced-weights" class="nav-link" data-scroll-target="#reduced-weights">Reduced weights</a></li>
   <li><a href="#examples" id="toc-examples" class="nav-link" data-scroll-target="#examples">Examples</a></li>
   </ul></nav>
 </div>
@@ -449,6 +450,15 @@ A named list of <code><a class="quartodown-tip-ref" data-quartodown-tip="t6" hre
 <li>
 <p><code>use_exponential</code> (<code>FALSE</code>): if <code>TRUE</code>, always transform the hazard increments <code>dH</code> to probabilities <code>1 - exp(-dH)</code>. Otherwise this is only done if some increments exceed 1.</p>
 </li>
+<li>
+<p><code>reduced_weights</code> (<code>"none"</code>): experimental. Also prepare reduced clever weights, for <code>control$reduced_weights</code> in <code><a class="quartodown-tip-ref" data-quartodown-tip="t4" href="./tmle_estimate.html">tmle_estimate</a>()</code>, see Reduced weights. <code>"regression"</code> or <code>"aj"</code>.</p>
+</li>
+<li>
+<p><code>reduced_censoring</code> (<code>NULL</code>): for <code>reduced_weights = "aj"</code>, the censoring model on the reduced state, a formula such as <code>censoring ~ treatment + illness</code> using only variables of the hazard models of the other processes.</p>
+</li>
+<li>
+<p><code>sl_library</code> (<code>c("SL.mean", "SL.glm", "SL.glm.interaction", "SL.gam")</code>): for <code>reduced_weights = "regression"</code>, the SuperLearner library, such as one with <code>"SL.hal9001"</code> added.</p>
+</li>
 </ul>
 </td>
 </tr>
@@ -499,7 +509,16 @@ Logical. If <code>TRUE</code>, print model fits and progress.
 </section><section id="marks" class="level2"><h2 class="anchored" data-anchor-id="marks">Marks</h2>
 <p>A value recorded at each event of a process, such as a comorbidity score recorded at each readmission, enters through one process per value, such as <code>readmission_0</code> and <code>readmission_1</code> for a score of 0 and 1, each with its own hazard model. A <code><a class="quartodown-tip-ref" data-quartodown-tip="t6" href="./state_variable.html">state_variable</a>()</code> gives the current value: it starts at the baseline covariate and is set by each event, as in <code><a class="quartodown-tip-ref" data-quartodown-tip="t6" href="./state_variable.html">state_variable</a>(start = ~ score, readmission_0 = 0, readmission_1 = 1)</code>. The hazards can then use it by name. An intervention on the event scales the hazards of all its processes, as in <code><a class="quartodown-tip-ref" data-quartodown-tip="t8" href="./interventions.html">scale_intensity</a>(readmission_0 = 0.5, readmission_1 = 0.5)</code>, and <code><a class="quartodown-tip-ref" data-quartodown-tip="t9" href="./target-parameters.html">risk</a>(readmission_0, readmission_1)</code> estimates the risk of each.</p>
 <p>Only values that change at the events of the modelled processes can be used, as the state space holds the whole history the hazards depend on.</p>
-</section><section id="examples" class="level2"><h2 class="anchored" data-anchor-id="examples">Examples</h2>
+</section><section id="reduced-weights" class="level2"><h2 class="anchored" data-anchor-id="reduced-weights">Reduced weights</h2>
+<p>The clever weight of the targeting step is the inverse probability of remaining uncensored (times the inverse probability of the treatment arm given <code>a</code> in <code><a class="quartodown-tip-ref" data-quartodown-tip="t4" href="./tmle_estimate.html">tmle_estimate</a>()</code>). When the censoring hazard depends on more than the hazards of the other processes do, the reduced weight replaces it by its expectation given the reduced state, the history those hazards depend on, which can be less variable. It is experimental, and computed by:</p>
+<ul>
+<li>
+<p><code>"regression"</code>: a SuperLearner regression of the weight on the reduced state and the time, among the rows with a positive weight. Needs the SuperLearner package.</p>
+</li>
+<li>
+<p><code>"aj"</code>: the ratio of the probabilities of each individual’s reduced state without censoring and under the censoring model <code>reduced_censoring</code>, given their baseline covariates, by Aalen-Johansen propagation over the state space. Not supported with <code>fit = "hal"</code>.</p>
+</li>
+</ul></section><section id="examples" class="level2"><h2 class="anchored" data-anchor-id="examples">Examples</h2>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Illness-death data: illness is an illness that can occur once, death ends</span></span>

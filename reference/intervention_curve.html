@@ -448,6 +448,9 @@ Optional baseline treatment value (<code>0</code> or <code>1</code>) to interven
 <li>
 <p><code>truncate_weights</code> (<code>Inf</code>): positive number at which the clever weights of the intervention are truncated. <code>Inf</code> is no truncation.</p>
 </li>
+<li>
+<p><code>reduced_weights</code> (<code>FALSE</code>): experimental. If <code>TRUE</code>, use the reduced clever weights prepared by <code><a class="quartodown-tip-ref" data-quartodown-tip="t2" href="./fit_initial.html">fit_initial</a>()</code> with its <code>control$reduced_weights</code> (see Reduced weights there) in place of the censoring and treatment weights. With a <code>treatment_model</code>, needs <code>a</code>.</p>
+</li>
 </ul>
 </td>
 </tr>

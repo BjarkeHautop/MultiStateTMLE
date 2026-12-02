@@ -65,6 +65,14 @@ A value recorded at each event of a process, such as a comorbidity score recorde
 
 Only values that change at the events of the modelled processes can be used, as the state space holds the whole history the hazards depend on.
 
+## Reduced weights
+
+The clever weight of the targeting step is the inverse probability of remaining uncensored (times the inverse probability of the treatment arm given `a` in [`tmle_estimate()`](tmle_estimate.llms.md)). When the censoring hazard depends on more than the hazards of the other processes do, the reduced weight replaces it by its expectation given the reduced state, the history those hazards depend on, which can be less variable. It is experimental, and computed by:
+
+- `"regression"`: a SuperLearner regression of the weight on the reduced state and the time, among the rows with a positive weight. Needs the SuperLearner package.
+
+- `"aj"`: the ratio of the probabilities of each individual’s reduced state without censoring and under the censoring model `reduced_censoring`, given their baseline covariates, by Aalen-Johansen propagation over the state space. Not supported with `fit = "hal"`.
+
 ## Examples
 
 ``` r
