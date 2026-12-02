@@ -1,55 +1,35 @@
 # MultiStateTMLE
 
-MultiStateTMLE is a framework for nonparametric causal inference with
-multistate event processes, built around stochastic intensity
-interventions, calibrated interventions, and composite estimands, and
-estimated using targeted maximum likelihood estimation (TMLE) allowing
-flexible nuisance learning.
+> Causal Inference for Multistate Event Processes via TMLE
 
-## Installation
+## Home
 
-You can install the development version of MultiStateTMLE from
-[GitHub](https://github.com/) with:
+MultiStateTMLE is a framework for nonparametric causal inference with multistate event processes, built around stochastic intensity interventions, calibrated interventions, and composite estimands, and estimated using targeted maximum likelihood estimation (TMLE) allowing flexible nuisance learning.
+
+### Installation
+
+You can install the development version of MultiStateTMLE from [GitHub](https://github.com/) with:
 
 ``` r
-
 # install.packages("pak")
 pak::pak("BjarkeHautop/MultiStateTMLE")
 ```
 
-## Usage
+### Usage
 
 ``` r
-
 library(MultiStateTMLE)
 ```
 
 The pipeline has three main steps:
 
-- [`fit_initial()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/fit_initial.md)
-  fits the initial (nuisance) hazard models for each event process in
-  the data, and builds the discrete product state space used internally.
-- [`tmle_estimate()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/tmle_estimate.md)
-  targets the initial fit to estimate a target, such as `risk(death)`,
-  under a stochastic intensity intervention: a fixed scaling of the
-  intensity of a process, `scale_intensity(illness = 0.5)`, or one
-  calibrated to bring an exposure to a given value,
-  `calibrate(risk(illness), relative_change(0.8))` (optionally combined
-  with an intervention on baseline treatment). It returns a TMLE
-  estimate with its standard error and efficient influence curve.
-- [`intervention_curve()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/intervention_curve.md)
-  traces how the target responds to the exposure over a grid of
-  scalings, and
-  [`calibrated_contrasts()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/calibrated_contrasts.md)
-  decomposes a total treatment effect into mediated and calibrated
-  contrasts.
+- `fit_initial()` fits the initial (nuisance) hazard models for each event process in the data, and builds the discrete product state space used internally.
+- `tmle_estimate()` targets the initial fit to estimate a target, such as `risk(death)`, under a stochastic intensity intervention: a fixed scaling of the intensity of a process, `scale_intensity(illness = 0.5)`, or one calibrated to bring an exposure to a given value, `calibrate(risk(illness), relative_change(0.8))` (optionally combined with an intervention on baseline treatment). It returns a TMLE estimate with its standard error and efficient influence curve.
+- `intervention_curve()` traces how the target responds to the exposure over a grid of scalings, and `calibrated_contrasts()` decomposes a total treatment effect into mediated and calibrated contrasts.
 
-For example, with the simulated illness-death data `illness_death`,
-where `illness` raises the risk of `death`, the risk of death by time 1
-if the intensity of the illness were halved is estimated by:
+For example, with the simulated illness-death data `illness_death`, where `illness` raises the risk of `death`, the risk of death by time 1 if the intensity of the illness were halved is estimated by:
 
 ``` r
-
 fit <- fit_initial(
   illness_death,
   models = list(
@@ -71,91 +51,63 @@ tmle_estimate(fit, risk(death), scale_intensity(illness = 0.5))
 #> Initial estimate: 0.2907; no targeting needed, as it already solves the EIC equation
 ```
 
-To simulate multistate event history data, see the
-[simevent](https://github.com/BjarkeHautop/simevent) package, whose
-output
-[`fit_initial()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/fit_initial.md)
-takes as is.
+To simulate multistate event history data, see the [simevent](https://github.com/BjarkeHautop/simevent) package, whose output `fit_initial()` takes as is.
 
-## Contributing
+### Contributing
 
 All contributions are welcome!
 
-# Package index
+## Articles
 
-## Package overview
+- [Getting Started with MultiStateTMLE](https://bjarkehautop.github.io/MultiStateTMLE/vignettes/MultiStateTMLE.llms.md)
+- [Hospital Readmissions and Death after Colorectal Cancer](https://bjarkehautop.github.io/MultiStateTMLE/vignettes/articles/readmission.llms.md)
+
+## Reference
+
+### Package overview
 
 Overview of the MultiStateTMLE package.
 
-- [`MultiStateTMLE`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/MultiStateTMLE-package.md)
-  [`MultiStateTMLE-package`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/MultiStateTMLE-package.md)
-  : MultiStateTMLE: Causal Inference for Multistate Event Processes via
-  TMLE
+- [`MultiStateTMLE`, `MultiStateTMLE-package`](https://bjarkehautop.github.io/MultiStateTMLE/reference/MultiStateTMLE-package.llms.md): MultiStateTMLE: Causal Inference for Multistate Event Processes via TMLE
 
-## Initial fit
+### Initial fit
 
-Fitting the initial (nuisance) hazard models and building the discrete
-product state space used internally.
+Fitting the initial (nuisance) hazard models and building the discrete product state space used internally.
 
-- [`fit_initial()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/fit_initial.md)
-  : Fit the initial hazard models
-- [`hazard_model()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/hazard_model.md)
-  : Specify the hazard model of an event process
-- [`state_variable()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/state_variable.md)
-  : Define a state variable
-- [`as_sim_model()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/as_sim_model.md)
-  : Build a simulation model from an initial fit
+- [`fit_initial()`](https://bjarkehautop.github.io/MultiStateTMLE/reference/fit_initial.llms.md): Fit the initial hazard models
+- [`hazard_model()`](https://bjarkehautop.github.io/MultiStateTMLE/reference/hazard_model.llms.md): Specify the hazard model of an event process
+- [`state_variable()`](https://bjarkehautop.github.io/MultiStateTMLE/reference/state_variable.llms.md): Define a state variable
+- [`as_sim_model()`](https://bjarkehautop.github.io/MultiStateTMLE/reference/as_sim_model.llms.md): Build a simulation model from an initial fit
 
-## Targeted estimation
+### Targeted estimation
 
-Estimating a target parameter under a stochastic intensity intervention,
-fixed or calibrated.
+Estimating a target parameter under a stochastic intensity intervention, fixed or calibrated.
 
-- [`tmle_estimate()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/tmle_estimate.md)
-  : Targeted estimation under a stochastic intensity intervention
-- [`risk()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/target-parameters.md)
-  [`years_lost()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/target-parameters.md)
-  : Target parameters
-- [`scale_intensity()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/interventions.md)
-  [`calibrate()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/interventions.md)
-  [`level()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/interventions.md)
-  [`absolute_change()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/interventions.md)
-  [`relative_change()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/interventions.md)
-  : Stochastic intensity interventions
+- [`tmle_estimate()`](https://bjarkehautop.github.io/MultiStateTMLE/reference/tmle_estimate.llms.md): Targeted estimation under a stochastic intensity intervention
+- [`risk()`, `years_lost()`](https://bjarkehautop.github.io/MultiStateTMLE/reference/target-parameters.llms.md): Target parameters
+- [`scale_intensity()`, `calibrate()`, `level()`, `absolute_change()`, `relative_change()`](https://bjarkehautop.github.io/MultiStateTMLE/reference/interventions.llms.md): Stochastic intensity interventions
 
-## Calibration
+### Calibration
 
-Tracing the intervention curve, and decomposing treatment effects into
-calibrated contrasts.
+Tracing the intervention curve, and decomposing treatment effects into calibrated contrasts.
 
-- [`intervention_curve()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/intervention_curve.md)
-  : Trace the intervention curve over a grid of intensity scalings
-- [`calibrated_contrasts()`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/calibrated_contrasts.md)
-  : Decompose a treatment effect into mediated and calibrated contrasts
+- [`intervention_curve()`](https://bjarkehautop.github.io/MultiStateTMLE/reference/intervention_curve.llms.md): Trace the intervention curve over a grid of intensity scalings
+- [`calibrated_contrasts()`](https://bjarkehautop.github.io/MultiStateTMLE/reference/calibrated_contrasts.llms.md): Decompose a treatment effect into mediated and calibrated contrasts
 
-## Results
+### Results
 
-Printing, extracting estimates from, and computing confidence intervals
-for the result objects.
+Printing, extracting estimates from, and computing confidence intervals for the result objects.
 
-- [`print(`*`<initial_fit>`*`)`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/result-methods.md)
-  [`print(`*`<tmle_estimate>`*`)`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/result-methods.md)
-  [`print(`*`<intervention_curve>`*`)`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/result-methods.md)
-  [`print(`*`<calibrated_contrasts>`*`)`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/result-methods.md)
-  [`coef(`*`<tmle_estimate>`*`)`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/result-methods.md)
-  [`confint(`*`<tmle_estimate>`*`)`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/result-methods.md)
-  : Methods for the result objects
+- [`print(<initial_fit>)`, `print(<tmle_estimate>)`, `print(<intervention_curve>)`, `print(<calibrated_contrasts>)`, `coef(<tmle_estimate>)`, `confint(<tmle_estimate>)`](https://bjarkehautop.github.io/MultiStateTMLE/reference/result-methods.llms.md): Methods for the result objects
 
-## Data
+### Data
 
 Example data.
 
-- [`illness_death`](https://github.com/BjarkeHautop/MultiStateTMLE/reference/illness_death.md)
-  : Simulated illness-death trial data
+- [`illness_death`](https://bjarkehautop.github.io/MultiStateTMLE/reference/illness_death.llms.md): Simulated illness-death trial data
 
-# Articles
+## Optional
 
-### All vignettes
-
-- [Getting Started with
-  MultiStateTMLE](https://github.com/BjarkeHautop/MultiStateTMLE/articles/MultiStateTMLE.md):
+- [Authors and Citation](https://bjarkehautop.github.io/MultiStateTMLE/authors.llms.md)
+- [License](https://bjarkehautop.github.io/MultiStateTMLE/LICENSE-text.llms.md)
+- [MIT License](https://bjarkehautop.github.io/MultiStateTMLE/LICENSE.llms.md)
