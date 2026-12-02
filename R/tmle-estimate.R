@@ -481,10 +481,7 @@ tmle_estimate <- function(
           tmp.long[[paste0("P.", name.jj)]] *
           fluct)
     keep <- tmp.long[["at.risk"]] == 1
-    data.table(id = tmp.long[["id"]][keep], s = s[keep])[,
-      sum(s),
-      by = "id"
-    ][[2]]
+    rowsum(s[keep], tmp.long[["id"]][keep], reorder = FALSE)[, 1]
   }
 
   for (iter in 1:max_iter) {
@@ -727,25 +724,34 @@ tmle_estimate <- function(
 # column of the process; a terminal process without one has no event while
 # follow-up continues.
 .update_alpha_weights <- function(tmp.long, names) {
-  tmp.long[, clever.weight.alpha := 1]
+  id <- tmp.long[["id"]]
+  n.rows <- length(id)
+  # The last row of each id, whose ratio is not used.
+  last <- c(id[-1L] != id[-n.rows], TRUE)
+  weight <- rep(1, n.rows)
   for (name.kk in names) {
     alpha.kk <- tmp.long[[paste0("alpha.", name.kk)]]
     d.lambda <- tmp.long[[paste0("at.risk.", name.kk)]] *
       tmp.long[[paste0("P.", name.kk)]]
     if (name.kk %in% names(tmp.long)) {
-      tmp.long[, .d.n := c(diff(get(name.kk)), 0), by = "id"]
-      d.n <- tmp.long[[".d.n"]]
-      tmp.long[, .d.n := NULL]
+      count <- tmp.long[[name.kk]]
+      d.n <- c(count[-1L] - count[-n.rows], 0)
+      d.n[last] <- 0
     } else {
       d.n <- 0
     }
-    tmp.long[, .ratio := alpha.kk^d.n * exp(-(alpha.kk - 1) * d.lambda)]
-    tmp.long[,
-      clever.weight.alpha := clever.weight.alpha * c(1, cumprod(.ratio)[-.N]),
-      by = "id"
-    ]
-    tmp.long[, .ratio := NULL]
+    ratio <- alpha.kk^d.n * exp(-(alpha.kk - 1) * d.lambda)
+    # The product over the earlier rows of the id: the cumulative product
+    # of the ratios shifted down one row, restarting at 1 at each id.
+    shifted <- c(1, ratio[-n.rows])
+    shifted[c(TRUE, last[-n.rows])] <- 1
+    weight <- weight *
+      unlist(
+        lapply(split(shifted, cumsum(c(TRUE, last[-n.rows]))), cumprod),
+        use.names = FALSE
+      )
   }
+  set(tmp.long, j = "clever.weight.alpha", value = weight)
   invisible(tmp.long)
 }
 

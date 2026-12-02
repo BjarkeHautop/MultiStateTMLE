@@ -23,8 +23,6 @@ utils::globalVariables(c(
   "C.1",
   "clever.weight",
   "clever.weight.alpha",
-  ".d.n",
-  ".ratio",
   "combo.id",
   "cum.hazard.z",
   "cum.hazard.z.1",
