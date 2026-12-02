@@ -212,6 +212,8 @@ curve
 #> 5: 0.3100469
 ```
 
+Plotting the estimated risk of death against the expected number of readmissions, both within 3 years, shows how the two move together as the intervention varies. The bars are 95% confidence intervals:
+
 ``` r
 ce <- curve$estimate
 
@@ -240,10 +242,6 @@ arrows(
 ![Estimated risk of death within 3 years plotted against the expected number of readmissions within 3 years, across interventions that scale the readmission hazard, with 95% confidence intervals. The risk of death increases with the number of readmissions.](readmission_files/figure-html/intervention-plot-1.png)
 
 If all readmissions could be prevented, the risk of death would fall from 0.265 to 0.149.
-
-> **WARNING:**
->
-> Factors above 1 are allowed too. But each readmission increases the hazard of the next, so the expected number of readmissions grows fast with the factor, and estimates that far from the observed data are imprecise. We therefore stop at 1.
 
 ## Calibrating to Fewer Readmissions
 

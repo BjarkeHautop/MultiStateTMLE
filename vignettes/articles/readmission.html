@@ -608,6 +608,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 <button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button>
 </div>
 </div>
+<p>Plotting the estimated risk of death against the expected number of readmissions, both within 3 years, shows how the two move together as the intervention varies. The bars are 95% confidence intervals:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold">
 <div class="sourceCode cell-code" id="cb12"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>ce <span class="ot">&lt;-</span> curve<span class="sc">$</span>estimate</span>
@@ -642,19 +643,6 @@ visitors who prefer it, before Quarto reads the stored choice.
 </div>
 </div>
 <p>If all readmissions could be prevented, the risk of death would fall from 0.265 to 0.149.</p>
-<div class="callout callout-style-default callout-warning callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">Warning</span>Scaling up
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<p>Factors above 1 are allowed too. But each readmission increases the hazard of the next, so the expected number of readmissions grows fast with the factor, and estimates that far from the observed data are imprecise. We therefore stop at 1.</p>
-</div>
-</div>
 </section><section id="calibrating-to-fewer-readmissions" class="level2"><h2 class="anchored" data-anchor-id="calibrating-to-fewer-readmissions">Calibrating to Fewer Readmissions</h2>
 <p>Halving the hazard doesn’t tell us how many readmissions are avoided. With <code><a class="quartodown-tip-ref" data-quartodown-tip="t6" href="../../reference/interventions.html">calibrate</a>()</code> we can set the target directly and ask what happens if there were 20% fewer readmissions:</p>
 <div class="cell">
@@ -892,7 +880,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 </div>
 <p>One simulated dataset can only show that the estimates are close to the truth. To estimate the coverage of the confidence intervals, rerun the last two chunks with many different seeds and count how often <code>covered</code> is <code>TRUE</code>.</p>
 <div class="callout callout-style-default callout-tip callout-titled">
-<div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-4-contents" aria-controls="callout-4" aria-expanded="false" aria-label="Toggle callout">
+<div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-3-contents" aria-controls="callout-3" aria-expanded="false" aria-label="Toggle callout">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
 </div>
@@ -901,7 +889,7 @@ visitors who prefer it, before Quarto reads the stored choice.
 </div>
 <div class="callout-btn-toggle d-inline-block border-0 py-1 ps-1 pe-0 float-end"><i class="callout-toggle"></i></div>
 </div>
-<div id="callout-4" class="callout-4-contents callout-collapse collapse">
+<div id="callout-3" class="callout-3-contents callout-collapse collapse">
 <div class="callout-body-container callout-body">
 <p>We find the true contrasts as in <a href="../MultiStateTMLE.html#explaining-a-treatment-effect">Getting Started</a>. Each arm is simulated with chemotherapy set for everyone, and for the calibrated arm we search for the factor on the readmission hazard that gives treated patients the same expected number of readmissions as untreated patients:</p>
 <div class="cell">

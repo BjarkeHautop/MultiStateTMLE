@@ -384,7 +384,6 @@ window.Quarto = {
   <li><a href="#from-hazards-to-risks" id="toc-from-hazards-to-risks" class="nav-link" data-scroll-target="#from-hazards-to-risks">From Hazards to Risks</a></li>
   <li><a href="#calibrating-the-drug" id="toc-calibrating-the-drug" class="nav-link" data-scroll-target="#calibrating-the-drug">Calibrating the Drug</a></li>
   <li><a href="#explaining-a-treatment-effect" id="toc-explaining-a-treatment-effect" class="nav-link" data-scroll-target="#explaining-a-treatment-effect">Explaining a Treatment Effect</a></li>
-  <li><a href="#next-steps" id="toc-next-steps" class="nav-link" data-scroll-target="#next-steps">Next Steps</a></li>
   </ul></nav>
 </div>
 <!-- main -->
@@ -886,12 +885,9 @@ window.Quarto = {
 </div>
 </div>
 </div>
-</section><section id="next-steps" class="level1"><h1>Next Steps</h1>
-<ul>
-<li>
-<code><a class="quartodown-tip-ref" data-quartodown-tip="t5" href="../reference/target-parameters.html">risk</a>()</code> and <code><a class="quartodown-tip-ref" data-quartodown-tip="t10" href="../reference/target-parameters.html">years_lost</a>()</code> can take several events, as in <code><a class="quartodown-tip-ref" data-quartodown-tip="t5" href="../reference/target-parameters.html">risk</a>(death, illness)</code>, and can be restricted to events occurring in certain states, as in <code><a class="quartodown-tip-ref" data-quartodown-tip="t5" href="../reference/target-parameters.html">risk</a>(death, when = ~ illness == 0)</code>. For recurrent events they give the expected number of events, or the risk of a first event with <code>only_first = TRUE</code>. See <code><a class="quartodown-tip-ref" data-quartodown-tip="t14" href="../reference/target-parameters.html">?"target-parameters"</a></code>.</li>
-<li>For simulating event history data and computing true values under interventions, see <a href="https://github.com/BjarkeHautop/simevent">simevent</a>.</li>
-</ul></section></main><!-- /main --><style>
+
+
+</section></main><!-- /main --><style>
 .quartodown-theme-switching * {
   transition: none !important;
 }
@@ -1775,11 +1771,6 @@ window.Quarto = {
 </div>
 <div data-for="t13">
 <code class="quartodown-tip-sig"><span class="fu">absolute_change</span>(delta)</code><span class="quartodown-tip-brief">Stochastic intensity interventions</span>
-</div>
-<div data-for="t14">
-<code class="quartodown-tip-sig"><span class="fu">risk</span>(..., <span class="at">when</span> <span class="at">=</span> <span class="cn">NULL</span>, <span class="at">only_first</span> <span class="at">=</span> <span class="cn">FALSE</span>)
-
-<span class="fu">years_lost</span>(..., <span class="at">when</span> <span class="at">=</span> <span class="cn">NULL</span>, <span class="at">only_first</span> <span class="at">=</span> <span class="cn">FALSE</span>)</code><span class="quartodown-tip-brief">Target parameters</span>
 </div>
 </div>
 </body>

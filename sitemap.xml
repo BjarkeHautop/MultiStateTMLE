@@ -2,78 +2,78 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/LICENSE.html</loc>
-    <lastmod>2026-12-02T11:41:43.557Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.447Z</lastmod>
   </url>
   <url>
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/reference/target-parameters.html</loc>
-    <lastmod>2026-12-02T11:41:43.557Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.447Z</lastmod>
   </url>
   <url>
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/reference/as_sim_model.html</loc>
-    <lastmod>2026-12-02T11:41:43.557Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.447Z</lastmod>
   </url>
   <url>
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/reference/intervention_curve.html</loc>
-    <lastmod>2026-12-02T11:41:43.558Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.447Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/reference/illness_death.html</loc>
-    <lastmod>2026-12-02T11:41:43.559Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.449Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/reference/tmle_estimate.html</loc>
-    <lastmod>2026-12-02T11:41:43.560Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.449Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/reference/calibrated_contrasts.html</loc>
-    <lastmod>2026-12-02T11:41:43.560Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.449Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/reference/interventions.html</loc>
-    <lastmod>2026-12-02T11:41:43.560Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.449Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/authors.html</loc>
-    <lastmod>2026-12-02T11:41:43.559Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.448Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/reference/index.html</loc>
-    <lastmod>2026-12-02T11:41:43.562Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.450Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/vignettes/articles/readmission.html</loc>
-    <lastmod>2026-12-02T11:41:43.562Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.450Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/reference/fit_initial.html</loc>
-    <lastmod>2026-12-02T11:41:43.561Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.450Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/reference/result-methods.html</loc>
-    <lastmod>2026-12-02T11:41:43.561Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.450Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/index.html</loc>
-    <lastmod>2026-12-02T11:41:43.561Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.449Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/reference/MultiStateTMLE-package.html</loc>
-    <lastmod>2026-12-02T11:41:43.564Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.451Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/vignettes/MultiStateTMLE.html</loc>
-    <lastmod>2026-12-02T11:41:43.564Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.451Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/reference/hazard_model.html</loc>
-    <lastmod>2026-12-02T11:41:43.563Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.451Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/reference/state_variable.html</loc>
-    <lastmod>2026-12-02T11:41:43.563Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.451Z</lastmod>
   </url>
   <url xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <loc>https://bjarkehautop.github.io/MultiStateTMLE/LICENSE-text.html</loc>
-    <lastmod>2026-12-02T11:41:43.563Z</lastmod>
+    <lastmod>2026-12-02T13:05:23.451Z</lastmod>
   </url>
 </urlset>
