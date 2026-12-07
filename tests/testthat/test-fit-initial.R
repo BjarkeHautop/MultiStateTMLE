@@ -35,10 +35,10 @@ test_that("fit_initial() fits the illness-death example", {
   # illness is a state variable, with states illness = 0 and illness = 1.
   expect_equal(fit$state_space$states$illness, c(0, 1))
   expect_true(all(fit$tmp_long$time <= 1))
-  expect_true(all(
-    c("P.illness.1", "P.illness.2", "P.death.1", "P.death.2") %in%
-      names(fit$tmp_long)
-  ))
+  # The hazards in each state: a row per row of tmp_long, a column per state.
+  expect_named(fit$hazards, "observed")
+  expect_named(fit$hazards$observed, c("illness", "death"))
+  expect_equal(dim(fit$hazards$observed$death), c(nrow(fit$tmp_long), 2L))
 })
 
 test_that("fit_initial() takes simevent output as is", {
@@ -625,9 +625,10 @@ test_that("fit_initial() predicts each hazard only where its process is at risk"
   )
   tl <- fit$tmp_long
   expect_true(all(tl$P.death[tl$relapse == 0] == 0))
-  expect_true(all(tl$P.death.1 == 0))
+  death <- fit$hazards$observed$death
+  expect_true(all(death[, 1] == 0))
   expect_true(any(tl$P.death[tl$relapse >= 1] > 0))
-  expect_true(all(tl$P.death.2 > 0 | tl$dhazard.death == 0))
+  expect_true(all(death[, 2] > 0 | tl$dhazard.death == 0))
   # A process without an at-risk condition is predicted in every row.
   expect_equal(
     tl$P.relapse,

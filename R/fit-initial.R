@@ -710,15 +710,22 @@ fit_initial <- function(
   tmp.long[, clever.weight := (C.1 == 0) / surv.0.1]
   tmp.long[, state := .match_states(tmp.long, states, state.names, count.caps)]
 
+  # The hazards in each state, by arm: under each baseline treatment
+  # `a<aa>` with a treatment model, else as `observed`.
+  hazards <- list()
   for (aa in if (intervene.A0) arms else 1) {
-    tmp.long <- .predict_states(
+    if (intervene.A0) {
+      tmp.long[, (A0.name) := aa]
+      tmp.long[,
+        (paste0("clever.weight.a", aa)) := clever.weight *
+          (A0.obs == aa) /
+          (pi.A0.1^(A0.obs == 1) * (1 - pi.A0.1)^(A0.obs == 0))
+      ]
+    }
+    hazards[[.arm_name(if (intervene.A0) aa)]] <- .predict_states(
       tmp.long,
-      aa,
-      intervene.A0,
-      A0.name,
       c(targets, names(reduced.cens)),
       c(cox, reduced.cens),
-      NULL,
       at.risks,
       states,
       varnames,
@@ -757,17 +764,23 @@ fit_initial <- function(
   }
 
   for (name.P in names(tmp.long)[startsWith(names(tmp.long), "P.")]) {
-    if (use_exponential || any(tmp.long[[name.P]] > 1)) {
-      if (!use_exponential && verbose) {
-        message(
-          "Transforming ",
-          name.P,
-          " with 1 - exp(-x) to avoid values > 1."
-        )
-      }
-      tmp.long[, (name.P) := 1 - exp(-tmp.long[[name.P]])]
-    }
+    set(
+      tmp.long,
+      j = name.P,
+      value = .as_probabilities(
+        tmp.long[[name.P]],
+        name.P,
+        use_exponential,
+        verbose
+      )
+    )
   }
+  hazards <- lapply(
+    hazards,
+    .as_probabilities_by_state,
+    use_exponential,
+    verbose
+  )
 
   #-- the state after a jump of each process in the state space
   state.space <- list(
@@ -789,6 +802,7 @@ fit_initial <- function(
       tmp.long <- .reduced_weights_aj(
         tmp.long,
         state.space,
+        hazards[[.arm_name(if (intervene.A0) aa)]],
         targets,
         process.types,
         aa,
@@ -806,6 +820,9 @@ fit_initial <- function(
       value = TRUE
     )
     tmp.long[, (reduced.cols) := NULL]
+    for (arm in names(hazards)) {
+      hazards[[arm]][[.reduced_censoring_name]] <- NULL
+    }
   }
 
   processes <- data.table(
@@ -831,6 +848,7 @@ fit_initial <- function(
       arms = inputs$arms,
       tmp_long = tmp.long,
       state_space = state.space,
+      hazards = hazards,
       process_names = process.names,
       process_deltas = process.deltas,
       process_types = process.types,

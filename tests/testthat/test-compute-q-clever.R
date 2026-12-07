@@ -8,14 +8,15 @@ test_that(".compute_q_clever() reproduces the discrete-time cumulative incidence
   h <- c(0.1, 0.2, 0.3)
 
   dt_id <- data.table::data.table(
-    state = c(1L, 1L, 1L),
-    P.D.1 = h
+    state = c(1L, 1L, 1L)
   )
+  hazards <- list(D = matrix(h))
 
   states <- data.table::data.table(state = 1L)
 
   out <- .compute_q_clever(
     dt = dt_id,
+    hazards = hazards,
     space = list(states = states),
     process_types = list(D = "terminal")
   )
@@ -29,13 +30,14 @@ test_that(".compute_q_clever(): clever covariates match the analytic recursion",
   h <- c(0.1, 0.2, 0.3)
 
   dt_id <- data.table::data.table(
-    state = c(1L, 1L, 1L),
-    P.D.1 = h
+    state = c(1L, 1L, 1L)
   )
+  hazards <- list(D = matrix(h))
   states <- data.table::data.table(state = 1L)
 
   out <- .compute_q_clever(
     dt = dt_id,
+    hazards = hazards,
     space = list(states = states),
     process_types = list(D = "terminal")
   )
@@ -57,15 +59,16 @@ test_that(".compute_q_clever(): clever covariate for a mediator process matches 
   jumps <- list(Z = c(2L, 2L))
 
   dt_id <- data.table::data.table(
-    state = c(1L, 1L),
-    P.Z.1 = c(0.2, 0.2),
-    P.Z.2 = c(0, 0),
-    P.D.1 = c(0.1, 0.1),
-    P.D.2 = c(0.3, 0.3)
+    state = c(1L, 1L)
+  )
+  hazards <- list(
+    Z = cbind(c(0.2, 0.2), c(0, 0)),
+    D = cbind(c(0.1, 0.1), c(0.3, 0.3))
   )
 
   out <- .compute_q_clever(
     dt = dt_id,
+    hazards = hazards,
     space = list(states = states, jumps = jumps),
     process_types = list(Z = "recurrent", D = "terminal"),
     parameter = "D"
@@ -83,14 +86,17 @@ test_that(".compute_q_clever(): clever covariate for a mediator process matches 
 
 test_that(".compute_q_clever() returns Q = 0 with a warning when no hazard columns are found", {
   dt_id <- data.table::data.table(
-    state = c(1L, 1L),
-    x = c(1, 2)
+    state = c(1L, 1L)
   )
   states <- data.table::data.table(state = 1L)
 
   expect_warning(
-    out <- .compute_q_clever(dt = dt_id, space = list(states = states)),
-    "No hazard columns found"
+    out <- .compute_q_clever(
+      dt = dt_id,
+      hazards = list(),
+      space = list(states = states)
+    ),
+    "No hazards given"
   )
 
   expect_equal(out$Q, c(0, 0))
@@ -99,12 +105,15 @@ test_that(".compute_q_clever() returns Q = 0 with a warning when no hazard colum
 test_that(".compute_q_clever() errors on empty input", {
   states <- data.table::data.table(state = 1L)
   dt_id <- data.table::data.table(
-    state = integer(0),
-    P.D.1 = numeric(0)
+    state = integer(0)
   )
 
   expect_error(
-    .compute_q_clever(dt = dt_id, space = list(states = states)),
+    .compute_q_clever(
+      dt = dt_id,
+      hazards = list(D = matrix(numeric(0), ncol = 1)),
+      space = list(states = states)
+    ),
     "at least one row"
   )
 })
@@ -115,13 +124,14 @@ test_that(".compute_q_clever() integrates the step-function risk up to tau", {
   dt_id <- data.table::data.table(
     time = c(0.2, 0.5),
     at.risk = 1,
-    state = 1L,
-    P.D.1 = c(0.5, 0.5)
+    state = 1L
   )
+  hazards <- list(D = matrix(c(0.5, 0.5)))
   states <- data.table::data.table(state = 1L)
   years_lost <- function(...) {
     .compute_q_clever(
       dt = data.table::copy(dt_id),
+      hazards = hazards,
       space = list(states = states),
       process_types = list(D = "terminal"),
       get_years_lost = TRUE,
@@ -143,23 +153,33 @@ test_that(".compute_q_clever() takes the jumps of each state for its clever cova
   )
   jumps <- list(Z = c(2L, 1L))
   dt_id <- data.table::data.table(
-    state = c(1L, 1L),
-    P.Z.1 = c(0.2, 0.2),
-    P.Z.2 = c(0.2, 0.2),
-    P.D.1 = c(0.1, 0.1),
-    P.D.2 = c(0.3, 0.3)
+    state = c(1L, 1L)
+  )
+  hazards <- list(
+    Z = cbind(c(0.2, 0.2), c(0.2, 0.2)),
+    D = cbind(c(0.1, 0.1), c(0.3, 0.3))
   )
 
   out <- .compute_q_clever(
     dt = dt_id,
+    hazards = hazards,
     space = list(states = states, jumps = jumps),
     process_types = list(Z = "recurrent", D = "terminal"),
     parameter = "D",
     clever_by_state = TRUE
   )
+  by_state <- .q_clever_columns(
+    dt = dt_id,
+    hazards = hazards,
+    space = list(states = states, jumps = jumps),
+    process_types = list(Z = "recurrent", D = "terminal"),
+    parameter = "D",
+    clever_by_state = TRUE
+  )$by_state
 
   # At the first row, Q(state 1) = 0.1 and Q(state 2) = 0.3 at the next.
   # A jump of Z leads from state 1 to 2, and from state 2 to 1.
-  expect_equal(out$clever.Q.Z.1[1], 0.3 - 0.1)
-  expect_equal(out$clever.Q.Z.2[1], 0.1 - 0.3)
+  expect_equal(by_state$Z[1, 1], 0.3 - 0.1)
+  expect_equal(by_state$Z[1, 2], 0.1 - 0.3)
+  expect_equal(out$clever.Q.Z[1], by_state$Z[1, 1])
 })

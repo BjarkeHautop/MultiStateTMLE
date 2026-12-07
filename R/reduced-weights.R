@@ -179,21 +179,26 @@
 
 # The reduced weights by Aalen-Johansen propagation (see the top of this
 # file) under arm `aa` (if `intervene.A0`), added to tmp.long as column
-# `out.col`. Uses the hazards `P[.a<aa>].<process>.<state>` in each state of
-# the processes `targets` and of the reduced censoring model, the state
-# after each jump in the state space `space` (see fit_initial()'s
-# `state_space`), and the state of each row of tmp.long.
+# `out.col`. Uses the `hazards` in each state under the arm (as one arm of
+# fit_initial()'s `hazards`) of the processes `targets` and of the reduced
+# censoring model, the state after each jump in the state space `space` (see
+# fit_initial()'s `state_space`), and the state of each row of tmp.long.
 .reduced_weights_aj <- function(
   tmp.long,
   space,
+  hazards,
   targets,
   process.types,
   aa,
   intervene.A0,
   out.col
 ) {
-  prefix <- if (intervene.A0) paste0("P.a", aa, ".") else "P."
-  setorder(tmp.long, id, time)
+  if (is.unsorted(order(tmp.long[["id"]], tmp.long[["time"]]))) {
+    stop(
+      "Internal error: tmp.long is not ordered by id and time.",
+      call. = FALSE
+    )
+  }
   K.by.id <- tmp.long[, .N, by = "id"][["N"]]
   if (length(unique(K.by.id)) != 1) {
     stop(
@@ -211,14 +216,17 @@
 
   # K x n matrices: a row per time, a column per individual.
   as.grid <- function(x) matrix(x, nrow = K, ncol = n)
-  hazards <- function(name) {
+  by.state <- function(name) {
     lapply(states, function(state.jj) {
-      col <- paste0(prefix, name, ".", state.jj)
-      if (col %in% names(tmp.long)) as.grid(tmp.long[[col]]) else NULL
+      if (is.null(hazards[[name]])) {
+        NULL
+      } else {
+        as.grid(hazards[[name]][, state.jj])
+      }
     })
   }
-  dL <- lapply(stats::setNames(nm = targets), hazards)
-  dC <- hazards(.reduced_censoring_name)
+  dL <- lapply(stats::setNames(nm = targets), by.state)
+  dC <- by.state(.reduced_censoring_name)
 
   # The state after a jump of each process in `movers`, from each state,
   # at the time of each row of the grid (the same for all individuals).

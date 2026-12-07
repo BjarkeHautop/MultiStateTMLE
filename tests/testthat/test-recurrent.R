@@ -31,28 +31,27 @@ test_that(".compute_q_clever() counts recurrent events beyond the capped state",
     Z = c(0, 1)
   )
   jumps <- list(Z = c(2L, 2L))
-  dt_id <- data.table::data.table(
-    state = c(1L, 1L),
-    P.Z.1 = c(0.2, 0.2),
-    P.Z.2 = c(0.3, 0.3),
-    P.D.1 = c(0.1, 0.1),
-    P.D.2 = c(0.1, 0.1)
+  hazards <- list(
+    Z = cbind(c(0.2, 0.2), c(0.3, 0.3)),
+    D = cbind(c(0.1, 0.1), c(0.1, 0.1))
   )
-
-  out <- .compute_q_clever(
-    dt = dt_id,
-    space = list(states = states, jumps = jumps),
-    process_types = list(Z = "recurrent", D = "terminal"),
-    parameter = "Z"
-  )
+  q_clever <- function(state) {
+    .compute_q_clever(
+      dt = data.table::data.table(state = c(state, state)),
+      hazards = hazards,
+      space = list(states = states, jumps = jumps),
+      process_types = list(Z = "recurrent", D = "terminal"),
+      parameter = "Z"
+    )
+  }
+  out <- q_clever(1L)
 
   # Q_2(s) is the expected number of Z jumps at the last time: 0.2, 0.3.
   # Q_1(1) = 0.2 + 0.7 * 0.2 + 0.2 * 0.3 = 0.40
   # Q_1(2) = 0.3 + 0.6 * 0.3 + 0.3 * 0.3 = 0.57, the jump from the capped
   #   state counting and staying in it.
-  expect_equal(out$Q.1, c(0.40, 0.2))
-  expect_equal(out$Q.2, c(0.57, 0.3))
   expect_equal(out$Q, c(0.40, 0.2))
+  expect_equal(q_clever(2L)$Q, c(0.57, 0.3))
   # A jump of the recurrent target adds 1 to the successor's Q.
   expect_equal(out$clever.Q.Z1, c(0.3 + 1, 0.3 + 1))
   expect_equal(out$clever.Q.Z0, c(0.2, 0.2))

@@ -227,80 +227,24 @@
   floor(seq(1, n, length = n / if (n < 25) 3 else 10))
 }
 
-# Predict the hazard increments of the non-censoring processes in every state
-# of `states`, under baseline treatment `aa` if `intervene.A0`, as
-# columns `P[.a<aa>].<process>.<state>` of tmp.long. With HAL fits, also
-# sets `state` to the last state each row of tmp.long is in; otherwise
-# tmp.long has its `state` already (see .match_states()).
+# Predict the hazard increments of the processes `targets` in every state
+# of `states`, at each row of tmp.long: a list named by process of matrices
+# with a row per row of tmp.long and a column per state.
 .predict_states <- function(
   tmp.long,
-  aa,
-  intervene.A0,
-  A0.name,
   targets,
   cox,
-  hal,
   at.risks,
   states,
   varnames,
   verbose
 ) {
-  if (intervene.A0) {
-    tmp.long[, (A0.name) := aa]
-    tmp.long[,
-      (paste0("clever.weight.a", aa)) := clever.weight *
-        (A0.obs == aa) /
-        (pi.A0.1^(A0.obs == 1) * (1 - pi.A0.1)^(A0.obs == 0))
-    ]
-    if (!is.null(hal)) {
-      hal <- .hal_design_set_arm(hal, tmp.long)
-      for (name in intersect(targets, names(which(hal$which.hal)))) {
-        tmp.long[,
-          (paste0("P.a", aa, ".", name)) := as.numeric(
-            .hal_predict(hal, name, tmp.long[["risk.time"]])
-          )
-        ]
-      }
-    } else {
-      for (name in targets) {
-        tmp.long[,
-          (paste0("P.a", aa, ".", name)) := .cox_increment(
-            cox[[name]][["fit"]],
-            tmp.long,
-            tmp.long[[paste0("dhazard.", name)]],
-            if (name %in% names(at.risks)) {
-              tmp.long[[paste0("at.risk.", name)]]
-            }
-          )
-        ]
-      }
-    }
-  }
-
-  tmp.long[, row_id := .I]
-  keep <- unique(c(
-    "state",
-    "id",
-    "row_id",
-    "risk.time",
-    "delta",
-    "tstart",
-    "time",
-    "A0.obs",
-    grep("dhazard.", names(tmp.long), value = TRUE, fixed = TRUE),
-    grep("at.risk", names(tmp.long), value = TRUE, fixed = TRUE),
-    "grid.time",
-    varnames,
-    hal$N.vars
-  ))
+  keep <- unique(c("id", "time", "tstart", "delta", varnames))
   tmp.state <- tmp.long[, names(tmp.long) %in% keep, with = FALSE]
-
-  prefix <- if (intervene.A0) paste0("P.a", aa, ".") else "P."
   dhazards <- lapply(
     stats::setNames(nm = targets),
     function(name) tmp.long[[paste0("dhazard.", name)]]
   )
-  state.vars <- setdiff(names(states), "state")
   state.ids <- states[["state"]]
   # One task per worker, each with a run of consecutive states.
   chunks <- .chunks(state.ids, .n_workers())
@@ -309,87 +253,56 @@
     chunks,
     .predict_state_chunk,
     tmp.state = tmp.state,
-    observed = if (is.null(hal)) NULL else tmp.long[, state.vars, with = FALSE],
     states = states,
-    state.vars = state.vars,
     targets = targets,
-    prefix = prefix,
     cox = cox,
-    hal = hal,
     at.risks = at.risks,
     dhazards = dhazards,
     report = if (verbose) .states_to_report(state.ids) else integer(),
-    n.states = max(states[["state"]])
+    n.states = length(state.ids)
   )
-
-  for (out in outs) {
-    cols <- setdiff(names(out), c("row_id", "state"))
-    tmp.long[, (cols) := out[, cols, with = FALSE]]
-    if (!is.null(hal)) {
-      tmp.long[, state := pmax(state, out[["state"]])]
-    }
-  }
-  tmp.long
+  lapply(stats::setNames(nm = targets), function(name) {
+    do.call(cbind, lapply(outs, `[[`, name))
+  })
 }
 
 # The hazard increments of .predict_states() in the states `chunk`, for each
-# row of `tmp.state` with its state variables set to those of the state, as
-# columns `<prefix><process>.<state>`, and `state`, the last of the states
-# each row is in by its `observed` state variables (if given). Progress is
-# reported for the states in `report` (only shown when not run on a worker).
+# row of `tmp.state` with its state variables set to those of the state: a
+# list named by process of matrices with a column per state of `chunk`.
+# Progress is reported for the states in `report` (only shown when not run
+# on a worker).
 .predict_state_chunk <- function(
   chunk,
   tmp.state,
-  observed,
   states,
-  state.vars,
   targets,
-  prefix,
   cox,
-  hal,
   at.risks,
   dhazards,
   report,
   n.states
 ) {
-  out <- data.table(row_id = tmp.state[["row_id"]], state = 0)
-  for (state.jj in chunk) {
+  state.vars <- setdiff(names(states), "state")
+  out <- lapply(stats::setNames(nm = targets), function(name) {
+    matrix(0, nrow = nrow(tmp.state), ncol = length(chunk))
+  })
+  for (jj in seq_along(chunk)) {
+    state.jj <- chunk[jj]
     if (state.jj %in% report) {
       message("State ", state.jj, "/", n.states)
     }
-    row <- states[state == state.jj]
+    row <- states[state.jj]
     for (varname in state.vars) {
       tmp.state[[varname]] <- row[[varname]]
     }
-    if (!is.null(hal)) {
-      hal.state <- .hal_design_set_state(hal, tmp.state)
-    }
-
     for (name in targets) {
-      colname <- paste0(prefix, name, ".", state.jj)
       at.risk <- if (name %in% names(at.risks)) at.risks[[name]](row) else TRUE
-      if (!is.null(hal) && hal$which.hal[[name]]) {
-        P <- as.numeric(
-          .hal_predict(hal.state, name, tmp.state[["risk.time"]])
-        ) *
-          at.risk
-      } else {
-        P <- .cox_increment(
-          cox[[name]][["fit"]],
-          tmp.state,
-          dhazards[[name]],
-          at.risk
-        )
-      }
-      out[[colname]] <- P
-    }
-    if (!is.null(observed)) {
-      in.state <- Reduce(
-        `&`,
-        lapply(state.vars, function(name) observed[[name]] >= row[[name]]),
-        rep(TRUE, nrow(tmp.state))
+      out[[name]][, jj] <- .cox_increment(
+        cox[[name]][["fit"]],
+        tmp.state,
+        dhazards[[name]],
+        at.risk
       )
-      out[["state"]][in.state] <- state.jj
     }
   }
   out
@@ -475,4 +388,51 @@
     out
   })
   jumps
+}
+
+# The name of the hazards in each state of fit_initial()'s `hazards` under
+# baseline treatment `aa`: "a<aa>", or "observed" without a treatment model.
+.arm_name <- function(aa = NULL) {
+  if (is.null(aa)) "observed" else paste0("a", aa)
+}
+
+# Hazard increments `x` as probabilities: transformed by 1 - exp(-x) with
+# `use_exponential`, or when any of them is above 1. `what` names them in
+# the message when `verbose`.
+.as_probabilities <- function(x, what, use_exponential, verbose) {
+  if (!use_exponential && !any(x > 1)) {
+    return(x)
+  }
+  if (!use_exponential && verbose) {
+    message("Transforming ", what, " with 1 - exp(-x) to avoid values > 1.")
+  }
+  1 - exp(-x)
+}
+
+# .as_probabilities() for the hazards in each state, a list named by process
+# of matrices with a column per state, by state.
+.as_probabilities_by_state <- function(hazards, use_exponential, verbose) {
+  for (name in names(hazards)) {
+    h <- hazards[[name]]
+    above <- if (use_exponential) {
+      seq_len(ncol(h))
+    } else {
+      which(colSums(h > 1) > 0)
+    }
+    if (length(above) == 0) {
+      next
+    }
+    if (!use_exponential && verbose) {
+      message(
+        "Transforming the hazard of ",
+        name,
+        " in state ",
+        paste(above, collapse = ", "),
+        " with 1 - exp(-x) to avoid values > 1."
+      )
+    }
+    h[, above] <- 1 - exp(-h[, above])
+    hazards[[name]] <- h
+  }
+  hazards
 }

@@ -227,6 +227,15 @@ tmle_estimate <- function(
   space <- initial_fit$state_space
   states <- space$states
   S <- nrow(states)
+  if (is.unsorted(order(tmp.long[["id"]], tmp.long[["time"]]))) {
+    stop(
+      "Internal error: tmp_long is not ordered by id and time.",
+      call. = FALSE
+    )
+  }
+  # The hazards in each state, a list named by process of matrices with a
+  # row per row of tmp.long and a column per state.
+  hazards <- .arm_hazards(initial_fit, a, tmp.long)
   .set_treatment(tmp.long, initial_fit, a)
 
   n <- length(unique(tmp.long[["id"]]))
@@ -277,7 +286,6 @@ tmle_estimate <- function(
       # target's event, including periods where the target is not yet
       # possible.
       target.delta <- process.deltas[match(target.name, process.names)]
-      setkey(tmp.long, id, time)
       tmp.long[,
         at.risk := at.risk *
           (cumsum(shift(delta == target.delta, fill = FALSE)) == 0),
@@ -307,8 +315,6 @@ tmle_estimate <- function(
   for (process.name in process.names[!(process.names %in% names(at.risks))]) {
     tmp.long[, (paste0("at.risk.", process.name)) := at.risk]
   }
-
-  P.prefix <- if (length(a) > 0) paste0("P.a", a, ".") else "P."
 
   for (name.kk in names(alpha)) {
     if (
@@ -428,25 +434,19 @@ tmle_estimate <- function(
   # moves through all states.
   state.cols <- setdiff(names(states), "state")
   for (name.kk in names(alpha)) {
-    for (state.kk in seq_len(S)) {
-      varname <- paste0(P.prefix, name.kk, ".", state.kk)
-      if (!varname %in% names(tmp.long)) {
-        next
-      }
-      values <- states[state.kk]
-      data.kk <- as.list(tmp.long)
-      for (col in state.cols) {
-        data.kk[[col]] <- rep(values[[col]], nrow(tmp.long))
-      }
-      tmp.long[,
-        (varname) := .alpha_values(
-          alpha[[name.kk]],
-          data.kk,
-          name.kk
-        ) *
-          get(varname)
-      ]
+    h <- hazards[[name.kk]]
+    if (is.null(h)) {
+      next
     }
+    data.kk <- as.list(tmp.long)
+    for (state.kk in seq_len(S)) {
+      for (col in state.cols) {
+        data.kk[[col]] <- rep(states[[col]][state.kk], nrow(tmp.long))
+      }
+      h[, state.kk] <- .alpha_values(alpha[[name.kk]], data.kk, name.kk) *
+        h[, state.kk]
+    }
+    hazards[[name.kk]] <- h
   }
 
   #--------------------------------
@@ -519,28 +519,24 @@ tmle_estimate <- function(
       message("TMLE iteration ", iter)
     }
 
-    setkey(tmp.long, id, time)
-
-    # One chunk of consecutive ids per worker, with only the columns the
-    # recursion reads.
-    inputs <- tmp.long[,
-      .q_clever_inputs(tmp.long, P.prefix),
-      with = FALSE
-    ]
+    # One chunk of consecutive ids per worker, with only the columns and
+    # hazards the recursion reads.
+    inputs <- tmp.long[, .q_clever_inputs(tmp.long), with = FALSE]
     id.chunks <- .chunks(unique(inputs[["id"]]), .n_workers())
-    chunks <- if (length(id.chunks) == 1) {
-      list(inputs)
-    } else {
-      lapply(id.chunks, function(ids) inputs[id %in% ids])
-    }
+    chunks <- lapply(id.chunks, function(ids) {
+      rows <- which(inputs[["id"]] %in% ids)
+      list(
+        dt = inputs[rows],
+        hazards = lapply(hazards, function(h) h[rows, , drop = FALSE])
+      )
+    })
     rm(inputs)
 
     q.cols <- .parallel_lapply(
       chunks,
-      .q_clever_columns,
+      .q_clever_chunk,
       space = space,
       process_types = process.types,
-      p_prefix = P.prefix,
       parameter = target.name,
       target_only = target.only,
       get_years_lost = years_lost,
@@ -549,11 +545,20 @@ tmle_estimate <- function(
       clever_by_state = target_by_state
     )
     rm(chunks)
-    for (name in names(q.cols[[1]])) {
+    for (name in setdiff(names(q.cols[[1]]), "by_state")) {
       set(
         tmp.long,
         j = name,
         value = unlist(lapply(q.cols, `[[`, name), use.names = FALSE)
+      )
+    }
+    # The clever covariates in each state, as the hazards.
+    clever.by.state <- if (target_by_state) {
+      lapply(
+        stats::setNames(nm = names(q.cols[[1]]$by_state)),
+        function(name) {
+          do.call(rbind, lapply(q.cols, function(q) q$by_state[[name]]))
+        }
       )
     }
     rm(q.cols)
@@ -618,30 +623,17 @@ tmle_estimate <- function(
       if (verbose) {
         message("eps.", name.jj, " = ", eps.jj)
       }
-      fluct.cols <- unique(c(
-        paste0(P.prefix, name.jj),
-        paste0("P.", name.jj)
-      ))
-      for (col in fluct.cols) {
-        if (target_by_state) {
-          tmp.long[,
-            (col) := get(col) *
-              exp(eps.jj * get(paste0(clever.Q.label, name.jj)))
-          ]
-        } else {
-          tmp.long[, (col) := get(col) * exp(eps.jj)]
-        }
-      }
-      for (state.jj in seq_len(S)) {
-        col <- paste0(P.prefix, name.jj, ".", state.jj)
-        if (target_by_state) {
-          tmp.long[,
-            (col) := get(col) *
-              exp(eps.jj * get(paste0(clever.Q.label, name.jj, ".", state.jj)))
-          ]
-        } else {
-          tmp.long[, (col) := get(col) * exp(eps.jj)]
-        }
+      col <- paste0("P.", name.jj)
+      if (target_by_state) {
+        tmp.long[,
+          (col) := get(col) *
+            exp(eps.jj * get(paste0(clever.Q.label, name.jj)))
+        ]
+        hazards[[name.jj]] <- hazards[[name.jj]] *
+          exp(eps.jj * clever.by.state[[name.jj]])
+      } else {
+        tmp.long[, (col) := get(col) * exp(eps.jj)]
+        hazards[[name.jj]] <- hazards[[name.jj]] * exp(eps.jj)
       }
     }
 
@@ -649,20 +641,14 @@ tmle_estimate <- function(
       update_weights()
     }
 
-    names.P <- names(tmp.long)[startsWith(names(tmp.long), "P.")]
-
-    for (name.P in names.P) {
-      if (any(tmp.long[[name.P]] > 1)) {
-        if (verbose) {
-          message(
-            "Transforming ",
-            name.P,
-            " with 1 - exp(-x) to avoid values > 1."
-          )
-        }
-        tmp.long[, (name.P) := 1 - exp(-tmp.long[[name.P]])]
-      }
+    for (name.P in names(tmp.long)[startsWith(names(tmp.long), "P.")]) {
+      set(
+        tmp.long,
+        j = name.P,
+        value = .as_probabilities(tmp.long[[name.P]], name.P, FALSE, verbose)
+      )
     }
+    hazards <- .as_probabilities_by_state(hazards, FALSE, verbose)
   }
 
   if (!one_step && !converged) {
@@ -801,20 +787,17 @@ tmle_estimate <- function(
   checkmate::assert_class(initial_fit, "initial_fit")
 }
 
-# With a treatment_model, fit_initial() keeps the observed treatment in
-# A0.obs, predicts the hazards under each arm `aa` as P.a<aa>.* columns, and
-# leaves the treatment column at the last arm. Set the treatment column to
-# `a`, or, without `a`, to the observed treatment, with each individual's
-# hazards (P.*) those of their observed arm, so that the estimate is under
-# the observed treatment as for a fit without a treatment_model.
-.set_treatment <- function(tmp.long, initial_fit, a) {
+# The hazards in each state of `initial_fit` under baseline treatment `a`,
+# or, without `a`, under the observed treatment: those of each individual's
+# observed arm (in the column A0.obs of tmp.long), so that the estimate is
+# as for a fit without a treatment_model.
+.arm_hazards <- function(initial_fit, a, tmp.long) {
+  hazards <- initial_fit$hazards
   if (is.null(initial_fit$treatment_model)) {
-    return(invisible(tmp.long))
+    return(hazards[[.arm_name()]])
   }
-  treatment.name <- all.vars(initial_fit$treatment_model[[2]])
   if (!is.null(a)) {
-    set(tmp.long, j = treatment.name, value = a)
-    return(invisible(tmp.long))
+    return(hazards[[.arm_name(a)]])
   }
   if (!setequal(initial_fit$arms, 0:1)) {
     stop(
@@ -827,13 +810,26 @@ tmle_estimate <- function(
     )
   }
   treated <- which(tmp.long[["A0.obs"]] == 1)
-  for (col1 in grep("^P[.]a1[.]", names(tmp.long), value = TRUE)) {
-    rest <- substring(col1, nchar("P.a1.") + 1)
-    value <- tmp.long[[paste0("P.a0.", rest)]]
-    value[treated] <- tmp.long[[col1]][treated]
-    set(tmp.long, j = paste0("P.", rest), value = value)
+  mixed <- hazards[[.arm_name(0)]]
+  for (name in names(mixed)) {
+    mixed[[name]][treated, ] <- hazards[[.arm_name(1)]][[name]][treated, ]
   }
-  set(tmp.long, j = treatment.name, value = tmp.long[["A0.obs"]])
+  mixed
+}
+
+# With a treatment_model, fit_initial() keeps the observed treatment in
+# A0.obs and leaves the treatment column at the last arm. Set the treatment
+# column to `a`, or, without `a`, to the observed treatment.
+.set_treatment <- function(tmp.long, initial_fit, a) {
+  if (is.null(initial_fit$treatment_model)) {
+    return(invisible(tmp.long))
+  }
+  treatment.name <- all.vars(initial_fit$treatment_model[[2]])
+  set(
+    tmp.long,
+    j = treatment.name,
+    value = if (is.null(a)) tmp.long[["A0.obs"]] else a
+  )
   invisible(tmp.long)
 }
 

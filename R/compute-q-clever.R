@@ -3,20 +3,22 @@
 #
 # `dt` holds the rows of one or more ids, the rows of each id together and
 # in time order (an `id` column tells the ids apart; without one, all rows
-# are of one id), with their `state` and hazard columns named
-# `<p_prefix><name>.<s>` for each process `<name>` and state index `s` in
-# 1..S. `space` is the state space as fit_initial()'s `state_space`: its
+# are of one id), with their `state`. `hazards` are the hazard increments of
+# the processes in each state, a list named by process of matrices with a
+# row per row of `dt` and a column per state (as one arm of fit_initial()'s
+# `hazards`). `space` is the state space as fit_initial()'s `state_space`: its
 # `states` (one row per state, with a column per state variable) and
 # `jumps`, the state after a jump of each process from each state, a vector
 # over the states, or a matrix with a row per time of `space$times` (then
 # `dt` needs a `time` column). A process in `states` without `jumps` stays
-# in its state. Returns `dt` with `Q`, `Q.<s>` and `clever.Q.<name>[0|1]`
-# columns added (or `clever.Q.years.lost.<name>` when `get_years_lost`, with
-# the integral of the risk taken up to `years_lost_tau`, by default the last
+# in its state. Returns `dt` with `Q` and `clever.Q.<name>[0|1]` columns
+# added (or `clever.Q.years.lost.<name>` when `get_years_lost`, with the
+# integral of the risk taken up to `years_lost_tau`, by default the last
 # time of each id).
-.compute_q_clever <- function(dt, space, ...) {
+.compute_q_clever <- function(dt, hazards, space, ...) {
   out <- copy(dt)
-  cols <- .q_clever_columns(dt, space, ...)
+  cols <- .q_clever_columns(dt, hazards, space, ...)
+  cols$by_state <- NULL
   for (name in names(cols)) {
     set(out, j = name, value = cols[[name]])
   }
@@ -24,31 +26,29 @@
 }
 
 # The columns of dt that .q_clever_columns() reads.
-.q_clever_inputs <- function(dt, p_prefix = "P.") {
-  intersect(
-    c(
-      "id",
-      "time",
-      "at.risk",
-      "state",
-      grep(paste0("^", p_prefix, "[^\\.]+\\.[0-9]+$"), names(dt), value = TRUE)
-    ),
-    names(dt)
-  )
+.q_clever_inputs <- function(dt) {
+  intersect(c("id", "time", "at.risk", "state"), names(dt))
+}
+
+# .q_clever_columns() of a `chunk` of rows, list(dt, hazards).
+.q_clever_chunk <- function(chunk, ...) {
+  .q_clever_columns(chunk$dt, chunk$hazards, ...)
 }
 
 # The columns that .compute_q_clever() adds to `dt`, as a named list. A
 # `when` condition of the target is `target_only`, whether the target counts
-# in each state (NULL for all).
+# in each state (NULL for all). With `clever_by_state`, the list also has
+# `by_state`, the clever covariates of each process in each state, a list
+# named by process of matrices with a column per state.
 #
 # The recursion runs backwards over the rows of all ids at once: step k
 # updates the row k rows before the last of each id that has more than k
 # rows.
 .q_clever_columns <- function(
   dt,
+  hazards,
   space,
   process_types = NULL,
-  p_prefix = "P.",
   parameter = "target",
   target_only = NULL,
   compute_clever = TRUE,
@@ -94,34 +94,20 @@
   }
   stateful_in_states <- intersect(state_processes, state_cols_all)
 
-  # Parse hazard columns in dt
-  pcols <- grep(
-    paste0("^", p_prefix, "[^\\.]+\\.[0-9]+$"),
-    names(dt),
-    value = TRUE
-  )
-  if (length(pcols) == 0L) {
-    warning(
-      "No hazard columns found with prefix '",
-      p_prefix,
-      "'. Returning Q=0"
-    )
+  if (length(hazards) == 0L) {
+    warning("No hazards given. Returning Q=0")
     return(list(Q = rep(0, N)))
   }
-  re <- paste0("^", p_prefix, "([^\\.]+)\\.(\\d+)$")
-  regs <- regmatches(pcols, regexec(re, pcols))
-  found_names <- unique(vapply(regs, `[`, "", 2L))
-
-  # Hazard matrices (N x S), one per process.
-  hazard_mats <- lapply(stats::setNames(nm = found_names), function(nm) {
-    matrix(0, nrow = N, ncol = S)
-  })
-  for (r in regs) {
-    sidx <- as.integer(r[3])
-    if (sidx >= 1L && sidx <= S) {
-      hazard_mats[[r[2]]][, sidx] <- as.numeric(dt[[r[1]]])
+  found_names <- names(hazards)
+  hazard_mats <- lapply(hazards, function(h) {
+    if (!identical(dim(h), c(N, S))) {
+      stop(
+        "Internal error: hazards must be one row per row of dt and one column per state.",
+        call. = FALSE
+      )
     }
-  }
+    h
+  })
 
   # Partition discovered names into stateful (those in state_processes) and terminal (the rest)
   stateful_names <- intersect(found_names, state_processes)
@@ -334,25 +320,22 @@
 
   if (compute_clever) {
     clever_obs <- clever_fun(rec, all_rows, s_vec)
-    if (clever_by_state) {
-      clever_s <- lapply(seq_len(S), function(s) {
-        clever_fun(rec, all_rows, rep(s, N))
-      })
-    }
     for (nm in all_names) {
       out[[paste0("clever.Q.", nm, "0")]] <- clever_obs$clever0
       out[[paste0("clever.Q.", nm, "1")]] <- clever_obs$clever1[, nm]
       out[[paste0("clever.Q.", nm)]] <- clever_obs$clever1[, nm] -
         clever_obs$clever0
-      if (clever_by_state) {
-        for (s in seq_len(S)) {
-          out[[paste0("clever.Q.", nm, ".", s)]] <-
-            clever_s[[s]]$clever1[, nm] - clever_s[[s]]$clever0
+    }
+    if (clever_by_state && !get_years_lost) {
+      out$by_state <- lapply(stats::setNames(nm = all_names), function(nm) {
+        matrix(0, nrow = N, ncol = S)
+      })
+      for (s in seq_len(S)) {
+        cl <- clever_fun(rec, all_rows, rep(s, N))
+        for (nm in all_names) {
+          out$by_state[[nm]][, s] <- cl$clever1[, nm] - cl$clever0
         }
       }
-    }
-    for (s in seq_len(S)) {
-      out[[paste0("Q.", s)]] <- rec$Q_mat[, s]
     }
   }
 
@@ -380,7 +363,9 @@
 
 # The integral of the risk up to `tau` (by default the last time of each
 # id) for .q_clever_columns(): `Q`, the integral per id repeated over its
-# rows, and its clever covariates `clever.Q.years.lost.<name>[.<s>]`.
+# rows, its clever covariates `clever.Q.years.lost.<name>`, and with
+# `clever_by_state`, those in each state as `by_state` (see
+# .q_clever_columns()).
 #
 # The risk is a step function of time, constant from each time of dt to the
 # next (or to tau), so its integral weights the risk at each time by the
@@ -481,12 +466,11 @@
   out <- list(Q = Q_years_lost[id_of_row])
   for (nm in all_names) {
     out[[paste0("clever.Q.years.lost.", nm)]] <- clever[, nm]
-    if (clever_by_state) {
-      for (s in seq_len(S)) {
-        out[[paste0("clever.Q.years.lost.", nm, ".", s)]] <-
-          clever_list[[s]][, nm]
-      }
-    }
+  }
+  if (clever_by_state) {
+    out$by_state <- lapply(stats::setNames(nm = all_names), function(nm) {
+      matrix(vapply(clever_list, function(cl) cl[, nm], numeric(N)), nrow = N)
+    })
   }
   out
 }
