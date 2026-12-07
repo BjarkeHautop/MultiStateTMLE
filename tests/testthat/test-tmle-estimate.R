@@ -371,3 +371,56 @@ test_that("scale_intensity() intervenes on several processes at once", {
     )$estimate$estimate
   )
 })
+
+test_that("a one-jump target not possible at baseline has an eic for everyone", {
+  # Progression is possible only after illness, so most individuals are
+  # never at risk of it.
+  withr::local_seed(1)
+  model <- simevent::sim_model(
+    biomarker = simevent::sim_covariate(function(N) rnorm(N)),
+    illness = simevent::sim_process("transient", limit = 1, eta = 0.4, nu = 1),
+    progression = simevent::sim_process(
+      "transient",
+      limit = 1,
+      eta = 1e-6,
+      nu = 1
+    ),
+    death = simevent::sim_process("terminal", eta = 0.2, nu = 1),
+    censoring = simevent::sim_process("censoring", eta = 0.1, nu = 1),
+    effects = list(
+      simevent::sim_effect(illness ~ biomarker, coef = 0.5),
+      simevent::sim_effect(progression ~ illness, coef = log(0.8 / 1e-6))
+    )
+  )
+  data <- simevent::simulate_events(model, n = 200)
+  fit <- fit_initial(
+    data,
+    models = list(
+      hazard_model(illness ~ biomarker, limit = 1),
+      hazard_model(
+        progression ~ biomarker,
+        limit = 1,
+        at_risk = ~ illness == 1
+      ),
+      death ~ biomarker + illness,
+      censoring ~ biomarker
+    ),
+    tau = 1
+  )
+
+  est <- tmle_estimate(fit, risk(progression), scale_intensity(illness = 0.5))
+  one_step <- tmle_estimate(
+    fit,
+    risk(progression),
+    scale_intensity(illness = 0.5),
+    control = list(one_step = TRUE)
+  )
+
+  expect_length(est$eic$progression, 200)
+  expect_true(est$checks$converged)
+  expect_equal(
+    one_step$estimate$estimate,
+    est$estimate$estimate,
+    tolerance = 0.01
+  )
+})
