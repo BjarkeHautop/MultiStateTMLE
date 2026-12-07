@@ -6,8 +6,7 @@
 # variables, not the terms, so that e.g. log(biomarker) gives biomarker.
 .model_variables <- function(fit_types, at.risks) {
   model.vars <- lapply(fit_types, function(fit.type) {
-    rhs <- strsplit(fit.type[["model"]], "~")[[1]][2]
-    all.vars(as.formula(paste("~", rhs)))
+    all.vars(fit.type[["model"]][[3]])
   })
   unique(unlist(
     c(model.vars, lapply(at.risks, .at_risk_columns)),
@@ -111,7 +110,7 @@
 
 # Expand the data `dt` to one row per individual and time in `unique.times`,
 # carrying the covariates `varnames` forward, and join the baseline hazard
-# increments `dhazard.<process>` of the Cox fits.
+# increments `dhazard.<process>` of the Cox fits, `hazards` named by process.
 .expand_to_grid <- function(dt, hazards, varnames, unique.times) {
   all.times <- data.table(expand.grid(
     time = unique.times,
@@ -154,7 +153,7 @@
   tmp.long[is.na(time.obs), time.obs := -Inf]
   tmp.long[, final.time := max(time.obs), by = "id"]
 
-  for (col in grep("^dhazard\\.", names(tmp.long), value = TRUE)) {
+  for (col in paste0("dhazard.", names(hazards))) {
     set(tmp.long, which(is.na(tmp.long[[col]])), col, 0)
   }
   tmp.long

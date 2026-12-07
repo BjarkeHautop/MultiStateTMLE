@@ -9,6 +9,8 @@
 #
 # event_time(c(a, b), k) is the time of the kth event of any of the
 # processes a and b, with jump time variable T.a_b (T.a_b.<k> for k > 1).
+# Each further function of the same event has its own variable, T.a_b.f2,
+# T.a_b.f3, ..., which jumps at the same event.
 
 # The models' right-hand sides with each event_time() term replaced by its
 # jump time variable, and those variables (.fit_initial_impl()'s
@@ -21,8 +23,7 @@
 .event_time_covariates <- function(models, times, columns) {
   found <- new.env()
   found$jump_specs <- list()
-  found$exprs <- list()
-  found$terms <- list()
+  found$keys <- list()
   check_times <- sort(unique(c(0, times)))
   formulas <- lapply(models, function(model) {
     formula <- model$formula
@@ -136,26 +137,25 @@
     )
   }
 
-  base <- paste(jump$processes, collapse = "_")
-  key <- if (jump$k == 1) base else paste0(base, ".", jump$k)
-  g_string <- .deparse_one_line(g_expr)
-  if (key %in% names(found$exprs) && found$exprs[[key]] != g_string) {
-    stop(
-      "The models use several functions of event ",
-      jump$k,
-      " of ",
-      jump$label,
-      " (",
-      found$terms[[key]],
-      " and ",
-      term,
-      "); only one per event is supported.",
-      call. = FALSE
-    )
+  # The variable of this function of this event, if a term already has one;
+  # else a new one, with .f<j> added for the jth function of the event.
+  key <- list(
+    processes = jump$processes,
+    k = jump$k,
+    fun = .deparse_one_line(g_expr)
+  )
+  base <- paste0(
+    "T.",
+    paste(jump$processes, collapse = "_"),
+    if (jump$k > 1) paste0(".", jump$k)
+  )
+  T.var <- base
+  j <- 1L
+  while (T.var %in% names(found$keys) && !identical(found$keys[[T.var]], key)) {
+    j <- j + 1L
+    T.var <- paste0(base, ".f", j)
   }
-  found$exprs[[key]] <- g_string
-  found$terms[[key]] <- term
-  T.var <- paste0("T.", key)
+  found$keys[[T.var]] <- key
   found$jump_specs[[T.var]] <- list(
     processes = jump$processes,
     k = jump$k,

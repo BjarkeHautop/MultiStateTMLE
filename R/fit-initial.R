@@ -411,12 +411,6 @@ fit_initial <- function(
 
   fit_types <- Map(.normalize_fit_type, fit_types, names(fit_types))
 
-  # The treatment model as a string without whitespace, as the string
-  # manipulations on it below expect.
-  if (!is.null(treatment_model)) {
-    treatment_model <- gsub("\\s+", "", .deparse_one_line(treatment_model))
-  }
-
   hal_control <- utils::modifyList(.hal_control_defaults, hal_control)
 
   dt <- copy(as.data.table(data))
@@ -506,7 +500,7 @@ fit_initial <- function(
 
   A0.name <- NULL
   if (!is.null(treatment_model)) {
-    A0.name <- strsplit(treatment_model, "~")[[1]][1]
+    A0.name <- all.vars(treatment_model[[2]])
     varnames <- unique(c(varnames, A0.name))
   }
 
@@ -576,7 +570,7 @@ fit_initial <- function(
   dt[, idN := seq_len(.N), by = "id"]
   if (!is.null(treatment_model)) {
     fit.A0 <- glm(
-      as.formula(treatment_model),
+      treatment_model,
       data = dt[idN == 1],
       family = binomial
     )
@@ -759,7 +753,7 @@ fit_initial <- function(
     }
   }
 
-  for (name.P in names(tmp.long)[startsWith(names(tmp.long), "P.")]) {
+  for (name.P in paste0("P.", process.names)) {
     set(
       tmp.long,
       j = name.P,
@@ -806,16 +800,9 @@ fit_initial <- function(
         .reduced_weight_column(if (intervene.A0) aa)
       )
     }
-    reduced.cols <- grep(
-      paste0(
-        "^(P|d?hazard)[.](a[01][.])?",
-        .reduced_censoring_name,
-        "([.][0-9]+)?$"
-      ),
-      names(tmp.long),
-      value = TRUE
-    )
-    tmp.long[, (reduced.cols) := NULL]
+    tmp.long[,
+      (paste0(c("dhazard.", "hazard."), .reduced_censoring_name)) := NULL
+    ]
     for (arm in names(hazards)) {
       hazards[[arm]][[.reduced_censoring_name]] <- NULL
     }

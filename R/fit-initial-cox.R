@@ -13,13 +13,15 @@
   verbose
 ) {
   fits <- lapply(names(fit_types), function(name) {
+    # In this environment, model.frame() on the fit finds `data`.
     formula <- .cox_formula(
       fit_types[[name]][["model"]],
       T.vars
     )
+    environment(formula) <- environment()
     data <- if (name %in% names(at.risks)) dt[at.risks[[name]](dt)] else dt
     fit <- coxph(
-      as.formula(formula),
+      formula,
       data = data,
       control = coxph.control(timefix = FALSE)
     )
@@ -38,16 +40,30 @@
   stats::setNames(fits, names(fit_types))
 }
 
-# The model string of a process with each term that is one of the jump time
+# The model formula of a process with each term that is one of the jump time
 # variables `T.vars` made a factor, as each value of the variable is a state.
 .cox_formula <- function(model, T.vars) {
   replacements <- list()
   for (T.var in T.vars) {
     replacements[[T.var]] <- call("as.factor", as.name(T.var))
   }
-  formula <- str2lang(model)
-  formula[[3]] <- .replace_terms(formula[[3]], replacements)
-  .deparse_one_line(formula)
+  model[[3]] <- .replace_terms(model[[3]], replacements)
+  model
+}
+
+# The Cox model formula Surv(tstart, tstop, delta == <delta>) ~ <rhs> of the
+# process with code `delta` and covariates `rhs`.
+.surv_formula <- function(rhs, delta) {
+  stats::as.formula(call(
+    "~",
+    call(
+      "Surv",
+      as.name("tstart"),
+      as.name("tstop"),
+      call("==", as.name("delta"), delta)
+    ),
+    rhs
+  ))
 }
 
 # `expr`, a formula's right-hand side, with each term that is a name in

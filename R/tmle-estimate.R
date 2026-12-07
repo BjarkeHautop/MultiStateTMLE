@@ -641,7 +641,7 @@ tmle_estimate <- function(
       update_weights()
     }
 
-    for (name.P in names(tmp.long)[startsWith(names(tmp.long), "P.")]) {
+    for (name.P in paste0("P.", process.names)) {
       set(
         tmp.long,
         j = name.P,

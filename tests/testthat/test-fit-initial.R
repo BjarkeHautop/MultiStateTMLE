@@ -458,10 +458,49 @@ test_that("fit_initial() requires event_time() terms to be categories", {
   expect_error(fit("I(event_time(c(illness, foo)) > 0.5)"), "foo, which is not")
   expect_error(fit("I(event_time('illness') > 0.5)"), "give a process")
   expect_error(fit("I(event_time(illness) > biomarker)"), "only use constants")
-  expect_error(
-    fit("I(event_time(illness) > 0.5) + I(event_time(illness) > 0.7)"),
-    "several functions"
+})
+
+test_that("fit_initial() takes several functions of the same event", {
+  fit <- function(term) {
+    fit_initial(
+      fixture.data(40),
+      models = list(
+        hazard_model(illness ~ biomarker, limit = 1),
+        stats::as.formula(paste("death ~ biomarker + illness +", term)),
+        censoring ~ biomarker
+      ),
+      tau = 1
+    )
+  }
+  # Two indicators of the illness time span the same model as one term with
+  # the three categories they make.
+  two <- fit("I(event_time(illness) > 0.3) + I(event_time(illness) > 0.6)")
+  one <- fit(
+    "I((event_time(illness) > 0.3) + (event_time(illness) > 0.6))"
   )
+
+  expect_true(all(
+    c("T.illness", "T.illness.f2") %in% names(two$state_space$states)
+  ))
+  expect_equal(two$tmp_long$P.death, one$tmp_long$P.death)
+  expect_equal(
+    tmle_estimate(two, risk(death), scale_intensity(illness = 0.5))$estimate,
+    tmle_estimate(one, risk(death), scale_intensity(illness = 0.5))$estimate
+  )
+})
+
+test_that("event_time() terms of the same function share a variable", {
+  found <- .event_time_covariates(
+    list(
+      death = hazard_model(death ~ I(event_time(illness) > 0.5)),
+      illness = hazard_model(
+        illness ~ I(event_time(illness) > 0.5) + I(event_time(illness) > 0.7)
+      )
+    ),
+    times = c(0.2, 0.6, 0.8),
+    columns = character()
+  )
+  expect_named(found$jump_specs, c("T.illness", "T.illness.f2"))
 })
 
 # Two processes, a and b, that each happen at most once, b only after a,

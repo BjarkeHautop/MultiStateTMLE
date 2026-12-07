@@ -114,12 +114,7 @@
       "e.g. ~ biomarker; the response is built from `delta`."
     )
   }
-  covariates <- .deparse_one_line(spec$model[[2]])
-  spec$model <- gsub(
-    "\\s+",
-    "",
-    paste0("Surv(tstart,tstop,delta==", spec$delta, ")~", covariates)
-  )
+  spec$model <- .surv_formula(spec$model[[2]], spec$delta)
   if (is.null(spec$fit)) {
     spec$fit <- "cox"
   }

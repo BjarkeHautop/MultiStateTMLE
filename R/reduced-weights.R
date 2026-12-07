@@ -111,8 +111,7 @@
 # The Cox fit of the reduced censoring model `formula` on `dt`, as an
 # element of .fit_cox_models().
 .fit_reduced_censoring <- function(dt, formula, verbose) {
-  rhs <- .deparse_one_line(formula[[length(formula)]])
-  fit_types <- list(list(model = paste0("Surv(tstart,tstop,delta==0)~", rhs)))
+  fit_types <- list(list(model = .surv_formula(formula[[length(formula)]], 0)))
   names(fit_types) <- .reduced_censoring_name
   .fit_cox_models(dt, fit_types, list(), list(), verbose)
 }
