@@ -275,7 +275,16 @@ tmle_estimate <- function(
 
   if (target.name %in% names(at.risks)) {
     if (process.types[target.name] == "one_jump") {
-      tmp.long[, at.risk := at.risk * (at.risks[[target.name]](tmp.long))]
+      # Each individual is at risk up to and including the row of the
+      # target's event, including periods where the target is not yet
+      # possible.
+      target.delta <- process.deltas[match(target.name, process.names)]
+      setkey(tmp.long, id, time)
+      tmp.long[,
+        at.risk := at.risk *
+          (cumsum(shift(delta == target.delta, fill = FALSE)) == 0),
+        by = "id"
+      ]
     }
     states[, at.risk := at.risks[[target.name]](depend.matrix)]
   }
@@ -560,7 +569,11 @@ tmle_estimate <- function(
       g.est <- target.est
     }
 
-    eic <- tmp.long[at.risk == 1, Q[1] - target.est, by = "id"][[2]]
+    # Q at baseline for every individual; the scores, over the at-risk rows
+    # only, are added by id.
+    eic.dt <- tmp.long[, .(eic = Q[1] - target.est), by = "id"]
+    eic <- eic.dt[["eic"]]
+    eic.ids <- as.character(eic.dt[["id"]])
 
     clever.ids <- which(vapply(
       process.names,
@@ -571,7 +584,9 @@ tmle_estimate <- function(
     ))
 
     for (process.jj in clever.ids) {
-      eic <- eic + score(process.jj)
+      s <- score(process.jj)
+      idx <- match(names(s), eic.ids)
+      eic[idx] <- eic[idx] + s
     }
 
     if (iter == 1) {
