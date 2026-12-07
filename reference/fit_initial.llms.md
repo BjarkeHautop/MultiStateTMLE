@@ -47,7 +47,7 @@ An object of class `initial_fit`, a list with elements:
 
 - `cox_fits`: the fitted `survival::coxph()` model of each process, named by process. [`as_sim_model()`](as_sim_model.llms.md) builds a simulation model from them.
 
-It also contains the internal elements used by [`tmle_estimate()`](tmle_estimate.llms.md), among them `tmp_long` (the expanded data with fitted hazards and clever weights) and `depend_matrix` (the product state space).
+It also contains the internal elements used by [`tmle_estimate()`](tmle_estimate.llms.md), among them `tmp_long` (the expanded data with fitted hazards and clever weights) and `state_space`: its `states`, one row per state with the values of the state variables, and `jumps`, the state after a jump of each process from each state.
 
 ## Parallel computation
 

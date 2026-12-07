@@ -500,7 +500,7 @@ Logical. If <code>TRUE</code>, print model fits and progress.
 <p><code>cox_fits</code>: the fitted <code>survival::coxph()</code> model of each process, named by process. <code><a class="quartodown-tip-ref" data-quartodown-tip="t7" href="./as_sim_model.html">as_sim_model</a>()</code> builds a simulation model from them.</p>
 </li>
 </ul>
-<p>It also contains the internal elements used by <code><a class="quartodown-tip-ref" data-quartodown-tip="t4" href="./tmle_estimate.html">tmle_estimate</a>()</code>, among them <code>tmp_long</code> (the expanded data with fitted hazards and clever weights) and <code>depend_matrix</code> (the product state space).</p>
+<p>It also contains the internal elements used by <code><a class="quartodown-tip-ref" data-quartodown-tip="t4" href="./tmle_estimate.html">tmle_estimate</a>()</code>, among them <code>tmp_long</code> (the expanded data with fitted hazards and clever weights) and <code>state_space</code>: its <code>states</code>, one row per state with the values of the state variables, and <code>jumps</code>, the state after a jump of each process from each state.</p>
 </section><section id="parallel-computation" class="level2"><h2 class="anchored" data-anchor-id="parallel-computation">Parallel computation</h2>
 <p>The hazards in each state are predicted in parallel on the <a href="https://mirai.r-lib.org/reference/daemons.html"><code>mirai::daemons()</code></a> set in the session, if any, such as <code>mirai::<a href="https://mirai.r-lib.org/reference/daemons.html">daemons</a>(4)</code> for 4 local processes.</p>
 </section><section id="counts" class="level2"><h2 class="anchored" data-anchor-id="counts">Counts</h2>
