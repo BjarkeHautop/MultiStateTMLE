@@ -406,3 +406,53 @@ test_that("event_time() of a later event works when its term is 1 before it", {
     tmle_estimate(late, risk(death), scale_intensity(relapse = 0.5))$estimate
   )
 })
+
+test_that("event_time() with several k is one term per k", {
+  skip_if_not_installed("simevent")
+  data <- simulate.recurrent(150, seed = 1)
+  fit <- function(term) {
+    fit_initial(
+      data,
+      models = list(
+        relapse ~ biomarker,
+        stats::as.formula(paste("death ~ biomarker +", term)),
+        censoring ~ biomarker
+      ),
+      tau = 1.5
+    )
+  }
+  several <- fit("I(event_time(relapse, 1:2) > 0.5)")
+  written <- fit(
+    "I(event_time(relapse, 1) > 0.5) + I(event_time(relapse, 2) > 0.5)"
+  )
+
+  expect_true(all(
+    c("T.relapse", "T.relapse.2") %in% names(several$state_space$states)
+  ))
+  expect_equal(
+    coef(several$cox_fits$death),
+    coef(written$cox_fits$death)
+  )
+  expect_equal(several$tmp_long$P.death, written$tmp_long$P.death)
+})
+
+test_that("event_time() with several k combines with other terms as one", {
+  found <- .event_time_covariates(
+    list(death = hazard_model(death ~ I(event_time(death, 1:2) > 0.5):x)),
+    times = c(0.2, 0.6),
+    columns = "x"
+  )
+  expect_equal(
+    found$formulas$death,
+    death ~ (T.death + T.death.2):x,
+    ignore_formula_env = TRUE
+  )
+  expect_error(
+    .event_time_covariates(
+      list(death = hazard_model(death ~ I(event_time(death, c(1, 1)) > 0.5))),
+      times = 0.5,
+      columns = character()
+    ),
+    "without repeats"
+  )
+})

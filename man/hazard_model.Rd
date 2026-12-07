@@ -46,8 +46,10 @@ how it is fitted.
 process \code{z}, or of any of several with \code{event_time(c(z, w), k)}, and 0
 before it, as in \code{\link[simevent:event_time]{simevent::event_time()}}. Use it through a term taking
 whole numbers 0, 1, 2, ..., such as \code{I(event_time(illness) > 0.5)}, as
-each value is a separate state. Each event can enter through one such
-term, and the first \code{k} events of \code{z} are then tracked.
+each value is a separate state. An event can enter through several such
+terms, and the first \code{k} events of \code{z} are then tracked. With several
+event numbers, as in \code{I(event_time(relapse, 1:3) > 0.5)}, the term stands
+for one term per event number, each with the same function of the time.
 }
 
 \examples{
@@ -72,6 +74,10 @@ hazard_model(death ~ biomarker + illness + I(event_time(illness, 1) > 0.5))
 # Death depending on whether the first relapse or illness, whichever came
 # first, came after time 0.5:
 hazard_model(death ~ biomarker + I(event_time(c(relapse, illness)) > 0.5))
+
+# Death depending on whether each of the first two relapses came after
+# time 0.5:
+hazard_model(death ~ biomarker + I(event_time(relapse, 1:2) > 0.5))
 
 # Use them in fit_initial(), mixed with plain formulas:
 fit <- fit_initial(

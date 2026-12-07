@@ -10,7 +10,9 @@
 # event_time(c(a, b), k) is the time of the kth event of any of the
 # processes a and b, with jump time variable T.a_b (T.a_b.<k> for k > 1).
 # Each further function of the same event has its own variable, T.a_b.f2,
-# T.a_b.f3, ..., which jumps at the same event.
+# T.a_b.f3, ..., which jumps at the same event. With several k, as in
+# event_time(a, 1:3), the term is one term per k, each with its variable:
+# T.a + T.a.2 + T.a.3.
 
 # The models' right-hand sides with each event_time() term replaced by its
 # jump time variable, and those variables (.fit_initial_impl()'s
@@ -91,7 +93,7 @@
     "such as I(event_time(",
     jump$arg,
     ", ",
-    jump$k,
+    jump$k_arg,
     ") > 0.5), as each value is a separate state in the estimation."
   )
   if (identical(expr, calls[[1]])) {
@@ -137,31 +139,42 @@
     )
   }
 
-  # The variable of this function of this event, if a term already has one;
-  # else a new one, with .f<j> added for the jth function of the event.
-  key <- list(
-    processes = jump$processes,
-    k = jump$k,
-    fun = .deparse_one_line(g_expr)
-  )
-  base <- paste0(
-    "T.",
-    paste(jump$processes, collapse = "_"),
-    if (jump$k > 1) paste0(".", jump$k)
-  )
-  T.var <- base
-  j <- 1L
-  while (T.var %in% names(found$keys) && !identical(found$keys[[T.var]], key)) {
-    j <- j + 1L
-    T.var <- paste0(base, ".f", j)
+  # For each k, the variable of this function of the kth event, if a term
+  # already has one; else a new one, with .f<j> added for the jth function of
+  # the event.
+  T.vars <- lapply(jump$k, function(k) {
+    key <- list(
+      processes = jump$processes,
+      k = k,
+      fun = .deparse_one_line(g_expr)
+    )
+    base <- paste0(
+      "T.",
+      paste(jump$processes, collapse = "_"),
+      if (k > 1) paste0(".", k)
+    )
+    T.var <- base
+    j <- 1L
+    while (
+      T.var %in% names(found$keys) && !identical(found$keys[[T.var]], key)
+    ) {
+      j <- j + 1L
+      T.var <- paste0(base, ".f", j)
+    }
+    found$keys[[T.var]] <- key
+    found$jump_specs[[T.var]] <- list(
+      processes = jump$processes,
+      k = k,
+      fun = g
+    )
+    as.name(T.var)
+  })
+  # Several k give a term per k, in parentheses so that the term combines
+  # with the others as one, e.g. in an interaction.
+  if (length(T.vars) == 1) {
+    return(T.vars[[1]])
   }
-  found$keys[[T.var]] <- key
-  found$jump_specs[[T.var]] <- list(
-    processes = jump$processes,
-    k = jump$k,
-    fun = g
-  )
-  as.name(T.var)
+  call("(", Reduce(function(x, y) call("+", x, y), T.vars))
 }
 
 # The event_time() calls in `expr`.
@@ -179,9 +192,10 @@
 }
 
 # The processes and event number of an event_time(proc, k) call, where
-# `proc` is a process or c() of processes, and `k` defaults to 1. Returns
-# list(processes, k, arg, label): the processes in the order of
-# `process_names`, `proc` as written, and a description of the processes.
+# `proc` is a process or c() of processes, and `k` one or more event numbers,
+# by default 1. Returns list(processes, k, k_arg, arg, label): the processes in
+# the order of `process_names`, the event numbers, `k` and `proc` as written,
+# and a description of the processes.
 .parse_event_time <- function(call, process_names, env, what) {
   call <- match.call(function(proc, k = 1) NULL, call)
   proc <- call$proc
@@ -219,12 +233,21 @@
   }
   processes <- intersect(process_names, names)
   k <- if (is.null(call$k)) 1 else eval(call$k, env)
-  if (!checkmate::test_count(k, positive = TRUE)) {
+  if (
+    !checkmate::test_integerish(
+      k,
+      lower = 1,
+      any.missing = FALSE,
+      min.len = 1,
+      unique = TRUE
+    )
+  ) {
     stop(
       what,
       " uses event_time() with k = ",
       .deparse_one_line(call$k),
-      ", but k must be a positive whole number (the kth event).",
+      ", but k must be positive whole numbers without repeats (the kth ",
+      "event).",
       call. = FALSE
     )
   }
@@ -233,7 +256,13 @@
   } else {
     paste("any of", paste(processes, collapse = ", "))
   }
-  list(processes = processes, k = as.integer(k), arg = arg, label = label)
+  list(
+    processes = processes,
+    k = as.integer(k),
+    k_arg = if (is.null(call$k)) "1" else .deparse_one_line(call$k),
+    arg = arg,
+    label = label
+  )
 }
 
 # `expr` with each subexpression identical to `target` replaced by
