@@ -355,7 +355,16 @@
     }
 
     if (M > 0L) {
-      succ <- gamma_jump_idx_mat[s_vec_row_index[rows], , drop = FALSE]
+      succ <- if (length(time_var_match) > 0L) {
+        vapply(
+          seq_len(M),
+          function(j) jump_by_time[[j]][cbind(tt_time[rows], s)],
+          integer(n)
+        )
+      } else {
+        gamma_jump_idx_mat[s, , drop = FALSE]
+      }
+      succ <- matrix(succ, nrow = n, ncol = M)
       # A jump of a recurrent target adds 1, but only in the states where
       # it counts.
       counts_in_state <- if (is_target_only_in_state) {

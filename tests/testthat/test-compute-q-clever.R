@@ -140,3 +140,33 @@ test_that(".compute_q_clever() integrates the step-function risk up to tau", {
   # Without tau, the integral stops at the last time.
   expect_equal(years_lost(), 0.3 * 0.5)
 })
+
+test_that(".compute_q_clever() takes the jumps of each state for its clever covariates", {
+  # Z moves between the two states, and D has a higher hazard in state 2.
+  states <- data.table::data.table(
+    state = c(1L, 2L),
+    Z = c(0, 1),
+    s.Z = c(2L, 1L)
+  )
+  dt_id <- data.table::data.table(
+    state = c(1L, 1L),
+    state.row.index = c(1L, 1L),
+    P.Z.1 = c(0.2, 0.2),
+    P.Z.2 = c(0.2, 0.2),
+    P.D.1 = c(0.1, 0.1),
+    P.D.2 = c(0.3, 0.3)
+  )
+
+  out <- .compute_q_clever(
+    dt = dt_id,
+    states = states,
+    process_types = list(Z = "recurrent", D = "terminal"),
+    parameter = "D",
+    clever_by_state = TRUE
+  )
+
+  # At the first row, Q(state 1) = 0.1 and Q(state 2) = 0.3 at the next.
+  # A jump of Z leads from state 1 to 2, and from state 2 to 1.
+  expect_equal(out$clever.Q.Z.1[1], 0.3 - 0.1)
+  expect_equal(out$clever.Q.Z.2[1], 0.1 - 0.3)
+})
