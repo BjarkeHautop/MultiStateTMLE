@@ -1,4 +1,7 @@
 [lint]
+# The HAL code is not ported to the current state space storage, and only
+# its first step is called (see the note at the top of the file).
+exclude = ["R/fit-initial-hal.R"]
 
 [lint.undesirable_operator]
 # `<<-` is intended: it updates enclosing state from closures (collecting

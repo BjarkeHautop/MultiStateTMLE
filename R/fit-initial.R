@@ -141,7 +141,9 @@
 #'
 #'   It also contains the internal elements used by [tmle_estimate()], among
 #'   them `tmp_long` (the expanded data with fitted hazards and clever
-#'   weights) and `depend_matrix` (the product state space).
+#'   weights) and `state_space`: its `states`, one row per state with the
+#'   values of the state variables, and `jumps`, the state after a jump of
+#'   each process from each state.
 #'
 #' @examples
 #' # Illness-death data: illness is an illness that can occur once, death ends
@@ -614,12 +616,7 @@ fit_initial <- function(
   tmp.long <- .add_count_columns(tmp.long, state.processes, state.deltas)
   .add_state_variable_columns(tmp.long, state_variables, process.codes, tau)
   tmp.long[, tstart := c(0, time[-.N]), by = "id"]
-  tmp.long <- .add_jump_time_columns(
-    tmp.long,
-    jump.specs,
-    process.codes,
-    grid = TRUE
-  )
+  tmp.long <- .add_jump_time_columns(tmp.long, jump.specs, process.codes)
   if (length(arms) > 0) {
     tmp.long[["pi.A0.1"]] <- predict(
       fit.A0,
@@ -628,9 +625,8 @@ fit_initial <- function(
     )
   }
 
-  hal <- NULL
   if (any.hal) {
-    hal <- .hal_fit(
+    .hal_fit(
       tmp.long,
       fit_types,
       which.hal,
@@ -646,14 +642,14 @@ fit_initial <- function(
       .n_workers(),
       verbose
     )
-    tmp.long <- hal$tmp.long
-    hal$tmp.long <- NULL
+    stop(
+      "fit = \"hal\" is not supported at the moment; see the note at the ",
+      "top of R/fit-initial-hal.R.",
+      call. = FALSE
+    )
   }
 
   tmp.long <- tmp.long[time <= tau]
-  if (any.hal) {
-    hal <- .hal_design(hal, tmp.long, A0.name)
-  }
 
   #-- the observed hazard increments P.<process>, and the censoring survival
   for (name in process.names) {
@@ -661,20 +657,14 @@ fit_initial <- function(
       tmp.long[, (paste0("at.risk.", name)) := at.risks[[name]](tmp.long)]
     }
     P <- paste0("P.", name)
-    if (which.hal[[name]]) {
-      tmp.long[,
-        (P) := as.numeric(.hal_predict(hal, name, tmp.long[["risk.time"]]))
-      ]
-    } else {
-      tmp.long[,
-        (P) := .cox_increment(
-          cox[[name]][["fit"]],
-          tmp.long,
-          tmp.long[[paste0("dhazard.", name)]],
-          if (name %in% names(at.risks)) tmp.long[[paste0("at.risk.", name)]]
-        )
-      ]
-    }
+    tmp.long[,
+      (P) := .cox_increment(
+        cox[[name]][["fit"]],
+        tmp.long,
+        tmp.long[[paste0("dhazard.", name)]],
+        if (name %in% names(at.risks)) tmp.long[[paste0("at.risk.", name)]]
+      )
+    ]
     if (name == process.names[cens.process.id]) {
       tmp.long[, surv.0 := exp(-cumsum(get(P))), by = "id"]
       tmp.long[, surv.0.1 := c(1, surv.0[-.N]), by = "id"]
@@ -683,33 +673,28 @@ fit_initial <- function(
 
   #-- the state space of the state variables
   if (length(state.names) == 0) {
-    depend.matrix <- data.table(state = 1L)
+    states <- data.table(state = 1L)
   } else {
-    depend.matrix <- .state_grid(
+    states <- .state_grid(
       tmp.long,
       state.names,
       count.caps,
-      state.values
+      state.values,
+      jump.specs,
+      unique.times
     )
-    if (any.hal) {
-      hal.states <- .hal_state_space(hal, tmp.long)
-      tmp.long <- hal.states$tmp.long
-      if (!is.null(hal.states$depend.matrix)) {
-        depend.matrix <- hal.states$depend.matrix
-      }
-    } else {
-      depend.matrix <- .drop_impossible_jump_times(depend.matrix, jump.specs)
-      depend.matrix <- .reachable_states(
-        depend.matrix,
-        observed = .observed_states(tmp.long, state.names, count.caps),
-        processes = intersect(state.processes, targets),
-        count.caps = count.caps,
-        state_variables = state_variables,
-        at.risks = at.risks,
-        free = T.names
-      )
-    }
-    depend.matrix[, state := seq_len(.N)]
+    states <- .drop_impossible_jump_times(states, jump.specs)
+    states <- .reachable_states(
+      states,
+      observed = .observed_states(tmp.long, state.names, count.caps),
+      processes = intersect(state.processes, targets),
+      count.caps = count.caps,
+      state_variables = state_variables,
+      at.risks = at.risks,
+      free = T.names
+    )
+    states[, state := seq_len(.N)]
+    setcolorder(states, "state")
   }
 
   #-- clever weights, and the hazards in each state under each arm
@@ -723,13 +708,7 @@ fit_initial <- function(
   ]
   tmp.long[, C.1 := c(0, C[-.N]), by = "id"]
   tmp.long[, clever.weight := (C.1 == 0) / surv.0.1]
-  if (any.hal) {
-    tmp.long[, state := 0]
-  } else {
-    tmp.long[,
-      state := .match_states(tmp.long, depend.matrix, state.names, count.caps)
-    ]
-  }
+  tmp.long[, state := .match_states(tmp.long, states, state.names, count.caps)]
 
   for (aa in if (intervene.A0) arms else 1) {
     tmp.long <- .predict_states(
@@ -739,9 +718,9 @@ fit_initial <- function(
       A0.name,
       c(targets, names(reduced.cens)),
       c(cox, reduced.cens),
-      hal,
+      NULL,
       at.risks,
-      depend.matrix,
+      states,
       varnames,
       verbose
     )
@@ -790,45 +769,26 @@ fit_initial <- function(
     }
   }
 
-  #-- the jump time rows of the state space, and the links between states
-  var.depend <- setdiff(names(depend.matrix), "state")
-  process.depend <- intersect(var.depend, process.names)
-  if (any.hal) {
-    link.specs <- .jump_specs_from_names(.hal_time_vars(hal))
-  } else {
-    # The jump times of the processes in the state space, ordered by their
-    # first process.
-    first <- vapply(jump.specs, function(spec) spec$processes[1], character(1))
-    in.states <- vapply(
+  #-- the state after a jump of each process in the state space
+  state.space <- list(
+    states = states,
+    jumps = .state_jumps(
+      states,
+      intersect(process.names, names(states)),
       jump.specs,
-      function(spec) all(spec$processes %in% process.depend),
-      logical(1)
-    )
-    order.specs <- order(match(first, process.depend))
-    link.specs <- jump.specs[order.specs[in.states[order.specs]]]
-  }
-  depend.matrix <- .add_jump_time_rows(
-    depend.matrix,
-    tmp.long,
-    link.specs,
-    zero = any.hal
-  )
-  linked <- .link_states(
-    depend.matrix,
-    tmp.long,
-    var.depend,
-    process.depend,
-    link.specs,
-    state_variables,
-    if (any.hal) NULL else count.caps
+      state_variables,
+      count.caps,
+      unique.times
+    ),
+    times = unique.times
   )
 
   #-- the reduced clever weights by Aalen-Johansen propagation
   if (reduced_weights == "aj") {
     for (aa in if (intervene.A0) arms else 1) {
-      linked$tmp.long <- .reduced_weights_aj(
-        linked$tmp.long,
-        linked$depend.matrix,
+      tmp.long <- .reduced_weights_aj(
+        tmp.long,
+        state.space,
         targets,
         process.types,
         aa,
@@ -842,10 +802,10 @@ fit_initial <- function(
         .reduced_censoring_name,
         "([.][0-9]+)?$"
       ),
-      names(linked$tmp.long),
+      names(tmp.long),
       value = TRUE
     )
-    linked$tmp.long[, (reduced.cols) := NULL]
+    tmp.long[, (reduced.cols) := NULL]
   }
 
   processes <- data.table(
@@ -869,8 +829,8 @@ fit_initial <- function(
       processes = processes,
       treatment_model = inputs$treatment_model,
       arms = inputs$arms,
-      tmp_long = linked$tmp.long,
-      depend_matrix = linked$depend.matrix,
+      tmp_long = tmp.long,
+      state_space = state.space,
       process_names = process.names,
       process_deltas = process.deltas,
       process_types = process.types,

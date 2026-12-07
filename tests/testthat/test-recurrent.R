@@ -9,16 +9,16 @@ test_that("fit_initial() tracks the relapses that the models tell apart", {
   fit <- recurrent.fit(80, track = 3)
   expect_equal(fit$processes$type, c("recurrent", "terminal", "terminal"))
   expect_equal(fit$processes$tracked, c(3L, NA, NA))
-  expect_equal(fit$depend_matrix$relapse, 0:3)
+  expect_equal(fit$state_space$states$relapse, 0:3)
   # The last state jumps to itself.
-  expect_equal(fit$depend_matrix$s.relapse, c(2L, 3L, 4L, 4L))
+  expect_equal(fit$state_space$jumps$relapse, c(2L, 3L, 4L, 4L))
   # Each row is in the state of its number of relapses so far, capped.
   tl <- fit$tmp_long
   expect_equal(tl$state, pmin(tl$relapse, 3) + 1)
 
   capped <- recurrent.fit(80, track = 1)
-  expect_equal(capped$depend_matrix$relapse, 0:1)
-  expect_equal(capped$depend_matrix$s.relapse, c(2L, 2L))
+  expect_equal(capped$state_space$states$relapse, 0:1)
+  expect_equal(capped$state_space$jumps$relapse, c(2L, 2L))
   tl <- capped$tmp_long
   expect_true(any(tl$relapse > 1))
   expect_equal(tl$state, pmin(tl$relapse, 1) + 1)
@@ -28,12 +28,11 @@ test_that(".compute_q_clever() counts recurrent events beyond the capped state",
   # States Z = 0, 1, where state 2 (Z >= 1) jumps to itself.
   states <- data.table::data.table(
     state = c(1L, 2L),
-    Z = c(0, 1),
-    s.Z = c(2L, 2L)
+    Z = c(0, 1)
   )
+  jumps <- list(Z = c(2L, 2L))
   dt_id <- data.table::data.table(
     state = c(1L, 1L),
-    state.row.index = c(1L, 1L),
     P.Z.1 = c(0.2, 0.2),
     P.Z.2 = c(0.3, 0.3),
     P.D.1 = c(0.1, 0.1),
@@ -42,7 +41,7 @@ test_that(".compute_q_clever() counts recurrent events beyond the capped state",
 
   out <- .compute_q_clever(
     dt = dt_id,
-    states = states,
+    space = list(states = states, jumps = jumps),
     process_types = list(Z = "recurrent", D = "terminal"),
     parameter = "Z"
   )
@@ -346,7 +345,7 @@ test_that("fit_initial() tracks each count up to where its uses stop changing", 
     hazard_model(relapse ~ biomarker, limit = 2)
   )
   expect_equal(tracked(limited), 2L)
-  expect_equal(limited$depend_matrix$relapse, 0:2)
+  expect_equal(limited$state_space$states$relapse, 0:2)
 
   # The term is fitted as written.
   plain <- fit(death ~ biomarker + pmin(relapse, 2))

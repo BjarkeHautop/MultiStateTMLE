@@ -71,7 +71,7 @@
 #'
 #'   # A stop leads to a state with off = 1, and a restart to one with
 #'   # off = 0:
-#'   print(fit$depend_matrix)
+#'   print(fit$state_space)
 #'
 #'   tmle_estimate(fit, risk(death))
 #' }
@@ -172,16 +172,12 @@ print.state_variable <- function(x, ...) {
   "C.1",
   "Q",
   "at.risk",
-  "state.row.index",
   "pi.A0.1",
   "A0.obs",
-  "target.only.in.state",
   "clever.weight"
 )
 .reserved_prefixes <- c(
   "T.",
-  "time.",
-  "s.",
   "P.",
   "Q.",
   "at.risk.",

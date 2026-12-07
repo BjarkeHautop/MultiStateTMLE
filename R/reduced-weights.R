@@ -180,12 +180,12 @@
 # The reduced weights by Aalen-Johansen propagation (see the top of this
 # file) under arm `aa` (if `intervene.A0`), added to tmp.long as column
 # `out.col`. Uses the hazards `P[.a<aa>].<process>.<state>` in each state of
-# the processes `targets` and of the reduced censoring model, the links
-# `s.<process>` between the states of `depend.matrix` and the state of each
-# row of tmp.long.
+# the processes `targets` and of the reduced censoring model, the state
+# after each jump in the state space `space` (see fit_initial()'s
+# `state_space`), and the state of each row of tmp.long.
 .reduced_weights_aj <- function(
   tmp.long,
-  depend.matrix,
+  space,
   targets,
   process.types,
   aa,
@@ -204,9 +204,9 @@
   K <- K.by.id[1]
   n <- length(K.by.id)
 
-  states <- sort(unique(depend.matrix[["state"]]))
-  J <- length(states)
-  movers <- intersect(targets, names(depend.matrix))
+  J <- nrow(space$states)
+  states <- seq_len(J)
+  movers <- intersect(targets, names(space$jumps))
   terminal <- targets[unlist(process.types[targets]) == "terminal"]
 
   # K x n matrices: a row per time, a column per individual.
@@ -220,44 +220,12 @@
   dL <- lapply(stats::setNames(nm = targets), hazards)
   dC <- hazards(.reduced_censoring_name)
 
-  # The state after a jump of each process in `movers`, from each state and
-  # for each combination of the values of the jump time columns `time.*` in
-  # the grid (the same for all individuals).
-  time.vars <- grep("^time\\.", names(depend.matrix), value = TRUE)
-  grid1 <- tmp.long[id == id[1]]
-  if (length(time.vars) > 0) {
-    combo <- unique(grid1[, time.vars, with = FALSE])
-    combo[, combo.id := .I]
-    combo.r <- combo[grid1[, time.vars, with = FALSE], on = time.vars][[
-      "combo.id"
-    ]]
-  } else {
-    combo <- data.table(combo.id = 1L)
-    combo.r <- rep(1L, K)
-  }
+  # The state after a jump of each process in `movers`, from each state,
+  # at the time of each row of the grid (the same for all individuals).
+  time.idx <- match(tmp.long[id == id[1]][["time"]], space$times)
   dest <- lapply(stats::setNames(nm = movers), function(process) {
-    matrix(
-      vapply(
-        seq_len(nrow(combo)),
-        function(cc) {
-          vapply(
-            states,
-            function(state.jj) {
-              rows <- depend.matrix[depend.matrix[["state"]] == state.jj]
-              for (tv in time.vars) {
-                keep <- is.infinite(rows[[tv]]) | rows[[tv]] == combo[[tv]][cc]
-                if (any(keep)) rows <- rows[keep]
-              }
-              to <- match(rows[[paste0("s.", process)]][1], states)
-              if (is.na(to)) match(state.jj, states) else to
-            },
-            integer(1)
-          )
-        },
-        integer(J)
-      ),
-      nrow = J
-    )
+    jump <- space$jumps[[process]]
+    if (is.matrix(jump)) jump[time.idx, , drop = FALSE] else jump
   })
 
   st <- as.grid(match(tmp.long[["state"]], states))
@@ -296,7 +264,13 @@
         if (process %in% terminal) {
           next
         }
-        to <- if (process %in% movers) dest[[process]][j, combo.r[r]] else j
+        to <- if (!process %in% movers) {
+          j
+        } else if (is.matrix(dest[[process]])) {
+          dest[[process]][r, j]
+        } else {
+          dest[[process]][j]
+        }
         in.p[, to] <- in.p[, to] + p[, j] * inc
         in.ps[, to] <- in.ps[, to] + ps[, j] * inc
       }

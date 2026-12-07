@@ -81,7 +81,7 @@ if (requireNamespace("simevent", quietly = TRUE)) {
 
   # A stop leads to a state with off = 1, and a restart to one with
   # off = 0:
-  print(fit$depend_matrix)
+  print(fit$state_space)
 
   tmle_estimate(fit, risk(death))
 }

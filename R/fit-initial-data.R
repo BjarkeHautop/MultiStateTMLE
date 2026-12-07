@@ -77,9 +77,8 @@
 }
 
 # The jump time variables, as a list named by variable `T.<name>` of
-# list(processes, k, fun, time.col): the kth event of any of `processes`,
-# the function `fun` of its time that the variable takes from that event on,
-# and the column `time.<name>` of that function at each time of the grid.
+# list(processes, k, fun): the kth event of any of `processes`, and the
+# function `fun` of its time that the variable takes from that event on.
 # From .fit_initial_impl()'s `depend_time`, functions named by `<name>`,
 # and `jump_processes`, the processes named by `<name>`. A name without
 # processes is `<process>` or `<process>.<k>`.
@@ -92,24 +91,10 @@
     list(
       processes = processes,
       k = .jump_number(name, 2),
-      fun = depend_time[[name]],
-      time.col = paste0("time.", name)
+      fun = depend_time[[name]]
     )
   })
   stats::setNames(specs, sprintf("T.%s", names(depend_time)))
-}
-
-# The jump time variables of HAL fits, named "T.<process>.<k>", as
-# .jump_specs() (without `fun`).
-.jump_specs_from_names <- function(T.vars) {
-  specs <- lapply(T.vars, function(T.var) {
-    list(
-      processes = .jump_owner(T.var),
-      k = .jump_number(T.var, 3),
-      time.col = sub("^T\\.", "time.", T.var)
-    )
-  })
-  stats::setNames(specs, T.vars)
 }
 
 # The number of events of the processes of jump time spec `spec` in each
@@ -122,10 +107,8 @@
 # .jump_specs()): the function at 0 before the jump, as event_time() is 0
 # then, and at the time of the jump after it. Whether the jump has happened
 # is known from the counts of the processes, so the value before it can be
-# any. `deltas` are the delta codes of the processes, named by process. With
-# `grid = TRUE`, also add the `time.<name>` column, the function at the time
-# of each row.
-.add_jump_time_columns <- function(x, specs, deltas, grid = FALSE) {
+# any. `deltas` are the delta codes of the processes, named by process.
+.add_jump_time_columns <- function(x, specs, deltas) {
   for (T.var in names(specs)) {
     spec <- specs[[T.var]]
     d <- unlist(deltas[spec$processes], use.names = FALSE)
@@ -140,9 +123,6 @@
     before <- x[["tstart"]] < x[[T.var]]
     x[(before), (T.var) := as.numeric(spec$fun(0))]
     x[(!before), (T.var) := as.numeric(spec$fun(get(T.var)))]
-    if (grid) {
-      x[, (spec$time.col) := as.numeric(spec$fun(time))]
-    }
   }
   x
 }

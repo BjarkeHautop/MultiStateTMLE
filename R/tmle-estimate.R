@@ -224,7 +224,9 @@ tmle_estimate <- function(
   truncate_weights <- control$truncate_weights
 
   tmp.long <- copy(initial_fit$tmp_long)
-  depend.matrix <- copy(initial_fit$depend_matrix)
+  space <- initial_fit$state_space
+  states <- space$states
+  S <- nrow(states)
   .set_treatment(tmp.long, initial_fit, a)
 
   n <- length(unique(tmp.long[["id"]]))
@@ -237,10 +239,10 @@ tmle_estimate <- function(
   # The number of events of each process that the state space tracks.
   count.caps <- initial_fit$count_caps
   if (is.null(count.caps)) {
-    count.names <- intersect(process.names, names(depend.matrix))
+    count.names <- intersect(process.names, names(states))
     count.caps <- vapply(
       stats::setNames(nm = count.names),
-      function(name) max(depend.matrix[[name]]),
+      function(name) max(states[[name]]),
       numeric(1)
     )
   }
@@ -250,10 +252,6 @@ tmle_estimate <- function(
 
   #--------------------------------
   #-- initialization step:
-
-  states <- copy(depend.matrix)
-  state.names <- names(states)
-  setkeyv(states, c("state", state.names[state.names %in% process.names]))
 
   # Only the first event of a recurrent target counts: as a one-jump target,
   # its Q is 1 in every state after its first event, so the rows there add
@@ -286,9 +284,9 @@ tmle_estimate <- function(
         by = "id"
       ]
     }
-    states[, at.risk := at.risks[[target.name]](depend.matrix)]
   }
 
+  target.only <- NULL
   if (!is.null(target$when)) {
     when <- .state_function(
       target$when[[2]],
@@ -303,7 +301,7 @@ tmle_estimate <- function(
       initial_fit$count_upper,
       paste0("The `when` condition ", .deparse_one_line(target$when[[2]]))
     )
-    states[, target.only.in.state := when(states)]
+    target.only <- when(states)
   }
 
   for (process.name in process.names[!(process.names %in% names(at.risks))]) {
@@ -428,17 +426,14 @@ tmle_estimate <- function(
   # The hazard of state s is scaled by the factor evaluated at the state
   # variables of state s, not at the observed ones, since the Q recursion
   # moves through all states.
-  state.cols <- setdiff(
-    names(depend.matrix),
-    c("state", grep("^(s|time)\\.", names(depend.matrix), value = TRUE))
-  )
+  state.cols <- setdiff(names(states), "state")
   for (name.kk in names(alpha)) {
-    for (state.kk in depend.matrix[, unique(state)]) {
+    for (state.kk in seq_len(S)) {
       varname <- paste0(P.prefix, name.kk, ".", state.kk)
       if (!varname %in% names(tmp.long)) {
         next
       }
-      values <- depend.matrix[state == state.kk][1]
+      values <- states[state.kk]
       data.kk <- as.list(tmp.long)
       for (col in state.cols) {
         data.kk[[col]] <- rep(values[[col]], nrow(tmp.long))
@@ -529,7 +524,7 @@ tmle_estimate <- function(
     # One chunk of consecutive ids per worker, with only the columns the
     # recursion reads.
     inputs <- tmp.long[,
-      .q_clever_inputs(tmp.long, states, P.prefix),
+      .q_clever_inputs(tmp.long, P.prefix),
       with = FALSE
     ]
     id.chunks <- .chunks(unique(inputs[["id"]]), .n_workers())
@@ -543,10 +538,11 @@ tmle_estimate <- function(
     q.cols <- .parallel_lapply(
       chunks,
       .q_clever_columns,
-      states = states,
+      space = space,
       process_types = process.types,
       p_prefix = P.prefix,
       parameter = target.name,
+      target_only = target.only,
       get_years_lost = years_lost,
       years_lost_block_size = block_size,
       years_lost_tau = initial_fit$tau,
@@ -636,7 +632,7 @@ tmle_estimate <- function(
           tmp.long[, (col) := get(col) * exp(eps.jj)]
         }
       }
-      for (state.jj in depend.matrix[, unique(state)]) {
+      for (state.jj in seq_len(S)) {
         col <- paste0(P.prefix, name.jj, ".", state.jj)
         if (target_by_state) {
           tmp.long[,

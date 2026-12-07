@@ -1,6 +1,36 @@
 # Experimental HAL fits for fit_initial(). This code is untested: the HAL
 # fits need a fit.hal() function on the search path, which MultiStateTMLE does
 # not provide. It is kept apart from the Cox code path in fit-initial.R.
+#
+# NOTE: this code predates the current storage of the state space
+# (fit_initial()'s `state_space`: the states, and the state after each jump
+# as `jumps`), and still expects the old one: a table with a row per state
+# and value of each jump time column `time.<name>`, and links `s.<process>`.
+# It is not called after .hal_fit(): fit_initial() stops there with an error
+# for fit = "hal", until this code is ported to the current storage.
+
+# The jump time variables of HAL fits, named "T.<process>.<k>", as
+# .jump_specs() (without `fun`).
+.jump_specs_from_names <- function(T.vars) {
+  specs <- lapply(T.vars, function(T.var) {
+    list(
+      processes = .jump_owner(T.var),
+      k = .jump_number(T.var, 3),
+      time.col = sub("^T\\.", "time.", T.var)
+    )
+  })
+  stats::setNames(specs, T.vars)
+}
+
+# The process owning each jump time variable "T.<process>[.<k>]".
+.jump_owner <- function(T.vars) {
+  vapply(
+    strsplit(as.character(T.vars), ".", fixed = TRUE),
+    `[`,
+    character(1),
+    2
+  )
+}
 
 # Fit the HAL models of the processes with fit = "hal" on the expanded data
 # `tmp.long`, returning the updated `tmp.long`, the fits and the state

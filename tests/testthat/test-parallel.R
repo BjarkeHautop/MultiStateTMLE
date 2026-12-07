@@ -35,7 +35,7 @@ test_that("mirai daemons give the same results as running sequentially", {
   parallel <- run()
 
   expect_equal(parallel$fit$tmp_long, sequential$fit$tmp_long)
-  expect_equal(parallel$fit$depend_matrix, sequential$fit$depend_matrix)
+  expect_equal(parallel$fit$state_space, sequential$fit$state_space)
   expect_equal(
     parallel$estimate[c("estimate", "eic")],
     sequential$estimate[c("estimate", "eic")]

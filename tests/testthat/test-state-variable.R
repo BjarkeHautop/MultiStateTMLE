@@ -56,7 +56,7 @@ test_that("a state variable can start at a covariate", {
 
   tmp <- covariate$tmp_long
   expect_equal(tmp$high, ifelse(tmp$illness == 1, 1, tmp$biomarker > 0))
-  expect_equal(sort(unique(covariate$depend_matrix$high)), c(0, 1))
+  expect_equal(sort(unique(covariate$state_space$states$high)), c(0, 1))
   expect_equal(
     unname(coef(covariate$cox_fits$death)),
     unname(coef(fallback$cox_fits$death))
@@ -95,7 +95,7 @@ test_that("a state variable gives the same estimate as the process it tracks", {
   reference <- fixture.fit(60)
 
   expect_equal(fit$tmp_long$ill, fit$tmp_long$illness)
-  expect_equal(unique(fit$depend_matrix$ill), c(0, 1))
+  expect_equal(unique(fit$state_space$states$ill), c(0, 1))
   expect_equal(
     unname(coef(fit$cox_fits$death)),
     unname(coef(reference$cox_fits$death))
@@ -123,16 +123,16 @@ test_that("a state variable can count events with a cap of its own", {
   )
   expect_equal(fit$tmp_long$n, pmin(fit$tmp_long$relapse, 2))
   expect_equal(
-    sort(unique(fit$depend_matrix$n)),
+    sort(unique(fit$state_space$states$n)),
     sort(unique(fit$tmp_long$n))
   )
-  expect_equal(sort(unique(fit$depend_matrix$n)), c(0, 1, 2))
+  expect_equal(sort(unique(fit$state_space$states$n)), c(0, 1, 2))
   # No model uses the relapse count itself, so it is not tracked beyond 0,
   # and a relapse moves n up by one, to its cap.
   expect_equal(fit$processes$tracked[[1]], 0L)
-  dm <- fit$depend_matrix
+  dm <- fit$state_space$states
   expect_equal(dm$relapse, c(0L, 0L, 0L))
-  after <- dm[match(dm$s.relapse, dm$state)]
+  after <- dm[fit$state_space$jumps$relapse]
   expect_equal(after$n, pmin(dm$n + 1, 2))
 
   uncapped <- list(n = state_variable(start = 0, relapse = \(s) s + 1))
@@ -279,17 +279,18 @@ test_that("a stopped-treatment state variable tracks what the counts can't", {
 
   expect_equal(off$processes$tracked[1:3], c(2L, 2L, 1L))
   expect_equal(off$tmp_long$off, off$tmp_long$Nz - off$tmp_long$Nl)
-  dm <- off$depend_matrix
+  dm <- off$state_space$states
+  jumps <- off$state_space$jumps
   expect_equal(sort(unique(dm$off)), c(0, 1))
   # Only the states reachable by alternating stops and restarts are kept,
   # and a stop sets off to 1, a restart to 0, whatever the counts.
   expect_true(all(dm[off == 0]$Nz == dm[off == 0]$Nl | dm[off == 0]$Nz == 2))
   expect_equal(
-    dm[match(dm$s.Nz, dm$state)][dm$off == 0]$off,
+    dm[jumps$Nz][dm$off == 0]$off,
     rep(1, sum(dm$off == 0))
   )
   expect_equal(
-    dm[match(dm$s.Nl, dm$state)][dm$off == 1]$off,
+    dm[jumps$Nl][dm$off == 1]$off,
     rep(0, sum(dm$off == 1))
   )
   expect_true(tmle_estimate(off, risk(outcome1))$checks$converged)

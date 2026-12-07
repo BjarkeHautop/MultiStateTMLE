@@ -96,7 +96,9 @@ them.
 
 It also contains the internal elements used by \code{\link[=tmle_estimate]{tmle_estimate()}}, among
 them \code{tmp_long} (the expanded data with fitted hazards and clever
-weights) and \code{depend_matrix} (the product state space).
+weights) and \code{state_space}: its \code{states}, one row per state with the
+values of the state variables, and \code{jumps}, the state after a jump of
+each process from each state.
 }
 \description{
 Fits the initial (nuisance) hazard model for each event process (Cox

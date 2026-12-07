@@ -1,13 +1,26 @@
-# The discrete state space of fit_initial(): the product of the values of the
-# state variables, the hazards predicted in each state, and the links from
-# each state to the state after a jump.
+# The discrete state space of fit_initial(): the states, the hazards
+# predicted in each state, and the state after a jump from each state.
+#
+# fit_initial() returns it as `state_space`, a list of
+# * `states`: one row per state, with its index `state` (its row number) and
+#   the values of the state variables;
+# * `jumps`: the state after a jump of each process in the state space,
+#   named by process (see .state_jumps());
+# * `times`: the grid of times, the rows of the jumps that depend on the time.
 
 # All combinations of the values of the state variables: the counts 0 to
 # `count.caps` of each process, and the values in `values` of each of
-# fit_initial()'s `state_variables`. A jump time variable T.<name> takes the
-# values it has in the data and, from `time.<name>`, the values it would get
-# from a jump at any time of the grid.
-.state_grid <- function(tmp.long, state.names, count.caps, values = list()) {
+# fit_initial()'s `state_variables`. A jump time variable T.<name> of `specs`
+# (see .jump_specs()) takes the values it has in the data and those it would
+# get from a jump at any of `times`.
+.state_grid <- function(
+  tmp.long,
+  state.names,
+  count.caps,
+  values = list(),
+  specs = list(),
+  times = numeric()
+) {
   grid.list <- lapply(state.names, function(varname) {
     if (varname %in% names(values)) {
       return(values[[varname]])
@@ -15,27 +28,29 @@
     if (varname %in% names(count.caps)) {
       return(0:count.caps[[varname]])
     }
-    time.col <- sub("^T\\.", "time.", varname)
-    sort(unique(c(tmp.long[[varname]], tmp.long[[time.col]])))
+    sort(unique(c(
+      tmp.long[[varname]],
+      as.numeric(specs[[varname]]$fun(times))
+    )))
   })
-  depend.matrix <- as.data.table(do.call(expand.grid, grid.list))
-  setnames(depend.matrix, state.names)
-  depend.matrix
+  states <- as.data.table(do.call(expand.grid, grid.list))
+  setnames(states, state.names)
+  states
 }
 
 # Drop the states in which the jump time variable of the kth jump of its
 # processes (`specs`, see .jump_specs()) differs from its value before the
 # jump, its function at 0, while the processes have made fewer than k jumps.
-.drop_impossible_jump_times <- function(depend.matrix, specs) {
+.drop_impossible_jump_times <- function(states, specs) {
   for (T.var in names(specs)) {
     spec <- specs[[T.var]]
     before <- as.numeric(spec$fun(0))
-    depend.matrix <- depend.matrix[
-      !(.jump_count(depend.matrix, spec) <= spec$k - 1 &
-        depend.matrix[[T.var]] != before)
+    states <- states[
+      !(.jump_count(states, spec) <= spec$k - 1 &
+        states[[T.var]] != before)
     ]
   }
-  depend.matrix
+  states
 }
 
 # The state variables of each row of `x` as they are in the state space:
@@ -59,15 +74,15 @@
 }
 
 # The state of each row of tmp.long, matched exactly by its state
-# variables in the state space `depend.matrix` (one row per state).
-.match_states <- function(tmp.long, depend.matrix, state.names, count.caps) {
+# variables in the state space `states` (one row per state).
+.match_states <- function(tmp.long, states, state.names, count.caps) {
   if (length(state.names) == 0) {
     return(rep(1L, nrow(tmp.long)))
   }
   observed <- .capped_states(tmp.long, state.names, count.caps)
-  states <- .capped_states(depend.matrix, state.names, count.caps)
-  states[, state := depend.matrix[["state"]]]
-  matched <- states[observed, on = state.names, state, mult = "first"]
+  capped <- .capped_states(states, state.names, count.caps)
+  capped[, state := states[["state"]]]
+  matched <- capped[observed, on = state.names, state, mult = "first"]
   if (anyNA(matched)) {
     stop(
       "Internal error: rows of the data in no state of the state space.",
@@ -77,7 +92,7 @@
   matched
 }
 
-# Keep the states of `depend.matrix` that can be reached from the start (no
+# Keep the states of `states` that can be reached from the start (no
 # events, and each state variable at its start), or from those `observed`.
 # From a state, each of `processes` at risk in it (by `at.risks`) leads to
 # the state with its count one more (capped at `count.caps`) and the state
@@ -85,7 +100,7 @@
 # jump time variables) are left out: all their values are kept for the
 # states reached.
 .reachable_states <- function(
-  depend.matrix,
+  states,
   observed,
   processes,
   count.caps,
@@ -93,15 +108,15 @@
   at.risks,
   free = character()
 ) {
-  key.names <- setdiff(names(depend.matrix), c("state", free))
+  key.names <- setdiff(names(states), c("state", free))
   if (length(key.names) == 0) {
-    return(depend.matrix)
+    return(states)
   }
   as.key <- function(x) {
     columns <- lapply(key.names, function(name) as.numeric(x[[name]]))
     do.call(paste, c(columns, sep = "|"))
   }
-  grid <- unique(depend.matrix[, key.names, with = FALSE])
+  grid <- unique(states[, key.names, with = FALSE])
   grid.keys <- as.key(grid)
 
   # A state variable starting at a covariate starts at the value of each
@@ -168,7 +183,7 @@
     reached <- c(reached, new.keys)
     frontier <- grid[grid.keys %in% new.keys]
   }
-  depend.matrix[as.key(depend.matrix) %in% reached]
+  states[as.key(states) %in% reached]
 }
 
 # The error for a jump of `process` from state `before` to `after` outside
@@ -203,16 +218,6 @@
   )
 }
 
-# The process owning each jump time variable "T.<process>[.<k>]".
-.jump_owner <- function(T.vars) {
-  vapply(
-    strsplit(as.character(T.vars), ".", fixed = TRUE),
-    `[`,
-    character(1),
-    2
-  )
-}
-
 # The states to report progress for when verbose.
 .states_to_report <- function(states) {
   n <- length(states)
@@ -223,7 +228,7 @@
 }
 
 # Predict the hazard increments of the non-censoring processes in every state
-# of `depend.matrix`, under baseline treatment `aa` if `intervene.A0`, as
+# of `states`, under baseline treatment `aa` if `intervene.A0`, as
 # columns `P[.a<aa>].<process>.<state>` of tmp.long. With HAL fits, also
 # sets `state` to the last state each row of tmp.long is in; otherwise
 # tmp.long has its `state` already (see .match_states()).
@@ -236,7 +241,7 @@
   cox,
   hal,
   at.risks,
-  depend.matrix,
+  states,
   varnames,
   verbose
 ) {
@@ -295,17 +300,17 @@
     stats::setNames(nm = targets),
     function(name) tmp.long[[paste0("dhazard.", name)]]
   )
-  state.vars <- setdiff(names(depend.matrix), "state")
-  states <- unique(depend.matrix[["state"]])
+  state.vars <- setdiff(names(states), "state")
+  state.ids <- states[["state"]]
   # One task per worker, each with a run of consecutive states.
-  chunks <- .chunks(states, .n_workers())
+  chunks <- .chunks(state.ids, .n_workers())
 
   outs <- .parallel_lapply(
     chunks,
     .predict_state_chunk,
     tmp.state = tmp.state,
     observed = if (is.null(hal)) NULL else tmp.long[, state.vars, with = FALSE],
-    depend.matrix = depend.matrix,
+    states = states,
     state.vars = state.vars,
     targets = targets,
     prefix = prefix,
@@ -313,8 +318,8 @@
     hal = hal,
     at.risks = at.risks,
     dhazards = dhazards,
-    report = if (verbose) .states_to_report(states) else integer(),
-    n.states = max(depend.matrix[["state"]])
+    report = if (verbose) .states_to_report(state.ids) else integer(),
+    n.states = max(states[["state"]])
   )
 
   for (out in outs) {
@@ -336,7 +341,7 @@
   chunk,
   tmp.state,
   observed,
-  depend.matrix,
+  states,
   state.vars,
   targets,
   prefix,
@@ -352,7 +357,7 @@
     if (state.jj %in% report) {
       message("State ", state.jj, "/", n.states)
     }
-    row <- depend.matrix[state == state.jj]
+    row <- states[state == state.jj]
     for (varname in state.vars) {
       tmp.state[[varname]] <- row[[varname]]
     }
@@ -390,138 +395,84 @@
   out
 }
 
-# Add to the state space one row per value of the time of each jump of
-# `specs` (see .jump_specs(); as columns `time.<name>`, Inf when the jump
-# has not happened yet), for the states just before that jump.
-.add_jump_time_rows <- function(depend.matrix, tmp.long, specs, zero) {
-  for (spec in specs) {
-    time.col <- spec$time.col
-    time.values <- unique(tmp.long[[time.col]])
-    if (zero) {
-      time.values <- unique(c(0, time.values))
-    }
-    before.jump <- .jump_count(depend.matrix, spec) == spec$k - 1
-    depend.matrix[, (time.col) := Inf]
-    depend.matrix[before.jump, (time.col) := time.values[1]]
-    if (length(time.values) > 1) {
-      base <- depend.matrix[before.jump]
-      new.rows <- base[rep(
-        seq_len(nrow(base)),
-        times = length(time.values) - 1
-      )]
-      new.rows[, (time.col) := rep(time.values[-1], each = nrow(base))]
-      depend.matrix <- rbind(depend.matrix, new.rows)
-      depend.matrix <- depend.matrix[order(state, depend.matrix[[time.col]])]
-    }
-  }
-  depend.matrix
-}
-
-# Link each state to the state after a jump of each process in
-# `process.depend` (columns `s.<process>` of the state space), and each row
-# of tmp.long to its row of the state space (`state.row.index`). A jump adds
-# one to the count of its process, capped at `count.caps` (by default the
-# largest count in the state space). A jump that is the kth event of the
-# processes of a jump time variable in `specs` (see .jump_specs()) sets the
-# variable to its value at the time of the jump, and a jump sets each of the
-# `state_variables` with a rule for its process by the rule. A jump to a
-# state not in the state space, which the process is not at risk of, is a
-# jump to the same state.
-.link_states <- function(
-  depend.matrix,
-  tmp.long,
-  var.depend,
-  process.depend,
+# The state after a jump of each of `processes` from each state of `states`
+# (one row per state, the row number its index), as a list named by
+# process. A jump adds one to the count of its process, capped at
+# `count.caps`, and sets each of the `state_variables` with a rule for its
+# process by the rule. A jump that is the kth event of the processes of a
+# jump time variable in `specs` (see .jump_specs()) sets the variable to its
+# function at the time of the jump, so the state after it depends on that
+# time. The state after a jump is then a matrix with a row per time of
+# `times` and a column per state; otherwise a vector over the states. A jump
+# to a state not in `states`, which the process is not at risk of, is a jump
+# to the same state.
+.state_jumps <- function(
+  states,
+  processes,
   specs,
-  state_variables = list(),
-  count.caps = NULL
+  state_variables,
+  count.caps,
+  times
 ) {
-  depend.matrix[, state.row.index := seq_len(.N)]
-  time.cols <- grep("^time\\.", names(depend.matrix), value = TRUE)
-  lookup <- unique(depend.matrix[, c("state", var.depend), with = FALSE])
-  for (name in var.depend) {
-    set(lookup, j = name, value = as.numeric(lookup[[name]]))
-  }
-  caps <- lapply(
-    stats::setNames(nm = process.depend),
-    function(process) {
-      if (process %in% names(count.caps)) {
-        count.caps[[process]]
-      } else {
-        max(depend.matrix[[process]])
-      }
-    }
-  )
-
-  for (state.jj in unique(depend.matrix[["state"]])) {
-    rows.jj <- depend.matrix[state == state.jj]
-    for (process in process.depend) {
-      after.jump <- rows.jj[, var.depend, with = FALSE]
-      for (name in var.depend) {
-        set(after.jump, j = name, value = as.numeric(after.jump[[name]]))
-      }
-      set(
-        after.jump,
-        j = process,
-        value = pmin(after.jump[[process]] + 1, caps[[process]])
-      )
-      for (T.var in names(specs)) {
-        spec <- specs[[T.var]]
-        if (
-          process %in%
-            spec$processes &&
-            all(.jump_count(rows.jj, spec) == spec$k - 1)
-        ) {
-          set(after.jump, j = T.var, value = rows.jj[[spec$time.col]])
-        }
-      }
-      for (name in names(state_variables)) {
-        variable <- state_variables[[name]]
-        if (process %in% names(variable$rules)) {
-          set(
-            after.jump,
-            j = name,
-            value = .apply_rule(variable, name, process, after.jump[[name]])
-          )
-        }
-      }
-      next.state <- lookup[after.jump, on = var.depend, state, mult = "first"]
-      next.state[is.na(next.state)] <- state.jj
-      depend.matrix[state == state.jj, (paste0("s.", process)) := next.state]
-    }
-
-    if (length(time.cols) > 0) {
-      timed <- time.cols[vapply(
-        time.cols,
-        function(time.col) any(rows.jj[[time.col]] < Inf),
-        logical(1)
-      )]
-      if (length(timed) > 0) {
-        tmp.long[
-          state == state.jj,
-          state.row.index := rows.jj[,
-            c("state.row.index", timed),
-            with = FALSE
-          ][tmp.long[state == state.jj], on = timed][["state.row.index"]]
-        ]
-      } else {
-        tmp.long[
-          state == state.jj,
-          state.row.index := rows.jj[["state.row.index"]]
-        ]
-      }
-    }
-  }
-  if (length(time.cols) == 0) {
-    # One row per state, so a single join links tmp.long to the state space.
-    tmp.long[
-      depend.matrix,
-      on = "state",
-      state.row.index := i.state.row.index
-    ]
+  var.names <- setdiff(names(states), "state")
+  S <- nrow(states)
+  lookup <- as.data.table(lapply(
+    stats::setNames(nm = var.names),
+    function(name) as.numeric(states[[name]])
+  ))
+  lookup[, state := seq_len(S)]
+  find <- function(after) {
+    to <- lookup[after, on = var.names, state, mult = "first"]
+    to[is.na(to)] <- which(is.na(to))
+    as.integer(to)
   }
 
-  depend.matrix[, state.row.index := NULL]
-  setindex(depend.matrix, NULL)
-  list(depend.matrix = depend.matrix, tmp.long = tmp.long)
+  jumps <- lapply(stats::setNames(nm = processes), function(process) {
+    after <- lookup[, var.names, with = FALSE]
+    cap <- if (process %in% names(count.caps)) {
+      count.caps[[process]]
+    } else {
+      max(after[[process]])
+    }
+    set(after, j = process, value = pmin(after[[process]] + 1, cap))
+    for (name in names(state_variables)) {
+      variable <- state_variables[[name]]
+      if (process %in% names(variable$rules)) {
+        set(
+          after,
+          j = name,
+          value = .apply_rule(variable, name, process, after[[name]])
+        )
+      }
+    }
+
+    # The jump time variables this jump sets: those whose kth event it is,
+    # in the states with k - 1 of their events.
+    timed <- Filter(
+      function(spec) process %in% spec$processes,
+      specs
+    )
+    sets <- lapply(timed, function(spec) {
+      .jump_count(states, spec) == spec$k - 1
+    })
+    timed <- timed[vapply(sets, any, logical(1))]
+    if (length(timed) == 0) {
+      return(find(after))
+    }
+    sets <- sets[names(timed)]
+    values <- lapply(timed, function(spec) as.numeric(spec$fun(times)))
+    combo <- do.call(paste, c(unname(values), sep = "|"))
+    out <- matrix(NA_integer_, nrow = length(times), ncol = S)
+    for (key in unique(combo)) {
+      at <- which(combo == key)
+      for (T.var in names(timed)) {
+        value <- after[[T.var]]
+        value[sets[[T.var]]] <- values[[T.var]][at[1]]
+        set(after, j = T.var, value = value)
+      }
+      out[at, ] <- rep(find(after), each = length(at))
+    }
+    out
+  })
+  jumps
 }

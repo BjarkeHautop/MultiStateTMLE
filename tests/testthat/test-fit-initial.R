@@ -33,7 +33,7 @@ test_that("fit_initial() fits the illness-death example", {
   expect_equal(fit$cens_process_id, 3)
   expect_named(fit$at_risks, "illness")
   # illness is a state variable, with states illness = 0 and illness = 1.
-  expect_equal(fit$depend_matrix$illness, c(0, 1))
+  expect_equal(fit$state_space$states$illness, c(0, 1))
   expect_true(all(fit$tmp_long$time <= 1))
   expect_true(all(
     c("P.illness.1", "P.illness.2", "P.death.1", "P.death.2") %in%
@@ -49,7 +49,7 @@ test_that("fit_initial() takes simevent output as is", {
   expect_true("illness" %in% names(sim))
   fit <- fit_initial(sim, models = illness.death.models, tau = 1)
   expect_equal(fit$n, 60)
-  expect_equal(fit$depend_matrix$illness, c(0, 1))
+  expect_equal(fit$state_space$states$illness, c(0, 1))
 })
 
 test_that("fit_initial() accepts plain formulas, named lists and any order", {
@@ -90,7 +90,7 @@ test_that("fit_initial() derives covariates from processes with I()", {
   derived[[2]] <- death ~ biomarker + I(illness > 0)
   fit <- fit_initial(fixture.data(40), models = derived, tau = 1)
 
-  expect_equal(fit$depend_matrix$illness, c(0, 1))
+  expect_equal(fit$state_space$states$illness, c(0, 1))
   expect_equal(
     tmle_estimate(fit, risk(death), scale_intensity(illness = 0.5))$estimate,
     tmle_estimate(
@@ -402,7 +402,7 @@ test_that("fit_initial() takes event_time() terms in models", {
     ),
     tau = 1
   )
-  expect_true("illness" %in% names(no_count$depend_matrix))
+  expect_true("illness" %in% names(no_count$state_space$states))
 })
 
 test_that("fit_initial() takes event_time() terms that are 1 before the event", {
@@ -427,7 +427,7 @@ test_that("fit_initial() takes event_time() terms that are 1 before the event", 
   )
   expect_equal(early$tmp_long$P.death, late$tmp_long$P.death)
   # Before the illness, the term is 1.
-  expect_true(all(early$depend_matrix[illness == 0]$T.illness == 1))
+  expect_true(all(early$state_space$states[illness == 0]$T.illness == 1))
   expect_equal(
     tmle_estimate(early, risk(death), scale_intensity(illness = 0.5))$estimate,
     tmle_estimate(late, risk(death), scale_intensity(illness = 0.5))$estimate
