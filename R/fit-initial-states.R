@@ -11,8 +11,8 @@
 # All combinations of the values of the state variables: the counts 0 to
 # `count.caps` of each process, and the values in `values` of each of
 # fit_initial()'s `state_variables`. A jump time variable T.<name> of `specs`
-# (see .jump_specs()) takes the values it has in the data and those it would
-# get from a jump at any of `times`.
+# (see .event_time_covariates()) takes the values it has in the data and those
+# it would get from a jump at any of `times`.
 .state_grid <- function(
   tmp.long,
   state.names,
@@ -39,8 +39,9 @@
 }
 
 # Drop the states in which the jump time variable of the kth jump of its
-# processes (`specs`, see .jump_specs()) differs from its value before the
-# jump, its function at 0, while the processes have made fewer than k jumps.
+# processes (`specs`, see .event_time_covariates()) differs from its value
+# before the jump, its function at 0, while the processes have made fewer than k
+# jumps.
 .drop_impossible_jump_times <- function(states, specs) {
   for (T.var in names(specs)) {
     spec <- specs[[T.var]]
@@ -308,17 +309,16 @@
   out
 }
 
-# The state after a jump of each of `processes` from each state of `states`
-# (one row per state, the row number its index), as a list named by
-# process. A jump adds one to the count of its process, capped at
-# `count.caps`, and sets each of the `state_variables` with a rule for its
-# process by the rule. A jump that is the kth event of the processes of a
-# jump time variable in `specs` (see .jump_specs()) sets the variable to its
-# function at the time of the jump, so the state after it depends on that
-# time. The state after a jump is then a matrix with a row per time of
-# `times` and a column per state; otherwise a vector over the states. A jump
-# to a state not in `states`, which the process is not at risk of, is a jump
-# to the same state.
+# The state after a jump of each of `processes` from each state of `states` (one
+# row per state, the row number its index), as a list named by process. A jump
+# adds one to the count of its process, capped at `count.caps`, and sets each of
+# the `state_variables` with a rule for its process by the rule. A jump that is
+# the kth event of the processes of a jump time variable in `specs` (see
+# .event_time_covariates()) sets the variable to its function at the time of the
+# jump, so the state after it depends on that time. The state after a jump is
+# then a matrix with a row per time of `times` and a column per state; otherwise
+# a vector over the states. A jump to a state not in `states`, which the process
+# is not at risk of, is a jump to the same state.
 .state_jumps <- function(
   states,
   processes,

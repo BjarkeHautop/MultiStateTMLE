@@ -299,7 +299,7 @@ fit_initial <- function(
   }
 
   # event_time() terms become the jump time variables T.<name> of
-  # .fit_initial_impl()'s `depend_time`.
+  # .fit_initial_impl()'s `jump_specs`.
   event_times <- .event_time_covariates(
     models,
     times = data[["time"]],
@@ -323,8 +323,7 @@ fit_initial <- function(
     tau = tau,
     treatment_model = treatment_model,
     arms = arms,
-    depend_time = event_times$depend_time,
-    jump_processes = event_times$jump_processes,
+    jump_specs = event_times$jump_specs,
     state_variables = state_variables,
     control = control,
     hal_control = hal_control,
@@ -356,8 +355,7 @@ fit_initial <- function(
   tau,
   treatment_model = NULL,
   arms = NULL,
-  depend_time = list(),
-  jump_processes = list(),
+  jump_specs = list(),
   state_variables = list(),
   control = list(),
   hal_control = list(),
@@ -369,8 +367,7 @@ fit_initial <- function(
     must.include = c("id", "time", "delta")
   )
   checkmate::assert_list(state_variables, types = "state_variable")
-  checkmate::assert_list(jump_processes, types = "character")
-  checkmate::assert_subset(names(jump_processes), names(depend_time))
+  checkmate::assert_list(jump_specs, types = "list", names = "unique")
   checkmate::assert_list(fit_types, names = "unique", min.len = 1)
   checkmate::assert_number(tau, lower = .Machine$double.eps, finite = TRUE)
   checkmate::assert_formula(treatment_model, null.ok = TRUE)
@@ -382,7 +379,6 @@ fit_initial <- function(
     unique = TRUE,
     null.ok = TRUE
   )
-  checkmate::assert_list(depend_time, types = "function", names = "unique")
   checkmate::assert_list(control, names = "unique")
   checkmate::assert_subset(names(control), names(.fit_control_defaults))
   control <- utils::modifyList(.fit_control_defaults, control)
@@ -459,8 +455,8 @@ fit_initial <- function(
   process.types <- .process_types(dt, process.deltas, process.names)
 
   #-- the covariates, and the processes whose counts are covariates (state
-  #-- variables); the jump times T.<name> of depend_time are added below.
-  jump.specs <- .jump_specs(depend_time, jump_processes)
+  #-- variables); the jump time variables of jump_specs are added below.
+  jump.specs <- jump_specs
   T.names <- names(jump.specs)
   # The processes of each jump time are state variables, so the state space
   # knows whether the jump has happened.
@@ -477,7 +473,7 @@ fit_initial <- function(
   }
   if (!all(T.processes %in% targets)) {
     stop(
-      "depend_time names jumps of ",
+      "jump_specs names jumps of ",
       paste(setdiff(T.processes, targets), collapse = ", "),
       ", which must be processes other than censoring.",
       call. = FALSE
@@ -590,7 +586,7 @@ fit_initial <- function(
     dt,
     fit_types,
     at.risks,
-    depend_time,
+    T.names,
     verbose
   )
   # The reduced censoring model is predicted in each state along with the

@@ -9,13 +9,13 @@
   dt,
   fit_types,
   at.risks,
-  depend_time,
+  T.vars,
   verbose
 ) {
   fits <- lapply(names(fit_types), function(name) {
     formula <- .cox_formula(
       fit_types[[name]][["model"]],
-      depend_time
+      T.vars
     )
     data <- if (name %in% names(at.risks)) dt[at.risks[[name]](dt)] else dt
     fit <- coxph(
@@ -38,11 +38,11 @@
   stats::setNames(fits, names(fit_types))
 }
 
-# The model string of a process with each term that is a jump time variable
-# `T.<name>` made a factor, as each value of the variable is a state.
-.cox_formula <- function(model, depend_time) {
+# The model string of a process with each term that is one of the jump time
+# variables `T.vars` made a factor, as each value of the variable is a state.
+.cox_formula <- function(model, T.vars) {
   replacements <- list()
-  for (T.var in sprintf("T.%s", names(depend_time))) {
+  for (T.var in T.vars) {
     replacements[[T.var]] <- call("as.factor", as.name(T.var))
   }
   formula <- str2lang(model)

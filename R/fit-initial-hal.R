@@ -22,6 +22,15 @@
   stats::setNames(specs, T.vars)
 }
 
+# The jump number of a jump time variable such as "T.z.2", read from
+# dot-separated part `position`; 1 if it has none.
+.jump_number <- function(name, position) {
+  value <- suppressWarnings(
+    as.numeric(strsplit(name, ".", fixed = TRUE)[[1]][position])
+  )
+  if (is.na(value)) 1 else value
+}
+
 # The process owning each jump time variable "T.<process>[.<k>]".
 .jump_owner <- function(T.vars) {
   vapply(

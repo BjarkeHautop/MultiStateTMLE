@@ -56,15 +56,6 @@
   stats::setNames(as.list(types), process.names)
 }
 
-# The jump number of a state or jump time variable such as "z.2" (or
-# "T.z.2"), read from dot-separated part `position`; 1 if it has none.
-.jump_number <- function(name, position) {
-  value <- suppressWarnings(
-    as.numeric(strsplit(name, ".", fixed = TRUE)[[1]][position])
-  )
-  if (is.na(value)) 1 else value
-}
-
 # Add to `x` (sorted by id and time, with `delta`) the number of jumps of
 # each process in `processes` before each row.
 .add_count_columns <- function(x, processes, deltas) {
@@ -76,27 +67,6 @@
   x
 }
 
-# The jump time variables, as a list named by variable `T.<name>` of
-# list(processes, k, fun): the kth event of any of `processes`, and the
-# function `fun` of its time that the variable takes from that event on.
-# From .fit_initial_impl()'s `depend_time`, functions named by `<name>`,
-# and `jump_processes`, the processes named by `<name>`. A name without
-# processes is `<process>` or `<process>.<k>`.
-.jump_specs <- function(depend_time, jump_processes = list()) {
-  specs <- lapply(names(depend_time), function(name) {
-    processes <- jump_processes[[name]]
-    if (is.null(processes)) {
-      processes <- strsplit(name, ".", fixed = TRUE)[[1]][1]
-    }
-    list(
-      processes = processes,
-      k = .jump_number(name, 2),
-      fun = depend_time[[name]]
-    )
-  })
-  stats::setNames(specs, sprintf("T.%s", names(depend_time)))
-}
-
 # The number of events of the processes of jump time spec `spec` in each
 # row of `x`, from their count columns.
 .jump_count <- function(x, spec) {
@@ -104,10 +74,10 @@
 }
 
 # Add to `x` the column of each jump time variable of `specs` (see
-# .jump_specs()): the function at 0 before the jump, as event_time() is 0
-# then, and at the time of the jump after it. Whether the jump has happened
-# is known from the counts of the processes, so the value before it can be
-# any. `deltas` are the delta codes of the processes, named by process.
+# .event_time_covariates()): the function at 0 before the jump, as event_time()
+# is 0 then, and at the time of the jump after it. Whether the jump has happened
+# is known from the counts of the processes, so the value before it can be any.
+# `deltas` are the delta codes of the processes, named by process.
 .add_jump_time_columns <- function(x, specs, deltas) {
   for (T.var in names(specs)) {
     spec <- specs[[T.var]]

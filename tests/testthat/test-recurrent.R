@@ -371,7 +371,7 @@ test_that(".cox_formula() makes the jump time variables factors", {
   expect_equal(
     .cox_formula(
       "Surv(tstart,tstop,delta==1)~I(relapse>0)+T.relapse",
-      list(relapse = identity)
+      "T.relapse"
     ),
     "Surv(tstart, tstop, delta == 1) ~ I(relapse > 0) + as.factor(T.relapse)"
   )

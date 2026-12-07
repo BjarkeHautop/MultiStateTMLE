@@ -11,17 +11,16 @@
 # processes a and b, with jump time variable T.a_b (T.a_b.<k> for k > 1).
 
 # The models' right-hand sides with each event_time() term replaced by its
-# jump time variable, and the functions of the time defining those
-# variables (.fit_initial_impl()'s `depend_time`), with the processes whose
-# events each counts (`jump_processes`). Both are named by the variable
-# without its "T." prefix.
+# jump time variable, and those variables (.fit_initial_impl()'s
+# `jump_specs`), named by variable, each list(processes, k, fun): the kth
+# event of any of `processes`, and the function `fun` of its time that the
+# variable takes from that event on.
 # `times` are the event times in the data, to check the terms at, and
-# `columns` the data columns. Returns list(formulas, depend_time,
-# jump_processes), `formulas` named by process.
+# `columns` the data columns. Returns list(formulas, jump_specs), `formulas`
+# named by process.
 .event_time_covariates <- function(models, times, columns) {
   found <- new.env()
-  found$depend_time <- list()
-  found$jump_processes <- list()
+  found$jump_specs <- list()
   found$exprs <- list()
   found$terms <- list()
   check_times <- sort(unique(c(0, times)))
@@ -40,8 +39,7 @@
   })
   list(
     formulas = formulas,
-    depend_time = found$depend_time,
-    jump_processes = found$jump_processes
+    jump_specs = found$jump_specs
   )
 }
 
@@ -157,9 +155,13 @@
   }
   found$exprs[[key]] <- g_string
   found$terms[[key]] <- term
-  found$depend_time[[key]] <- g
-  found$jump_processes[[key]] <- jump$processes
-  as.name(paste0("T.", key))
+  T.var <- paste0("T.", key)
+  found$jump_specs[[T.var]] <- list(
+    processes = jump$processes,
+    k = jump$k,
+    fun = g
+  )
+  as.name(T.var)
 }
 
 # The event_time() calls in `expr`.

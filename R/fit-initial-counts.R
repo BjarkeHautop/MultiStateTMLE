@@ -240,11 +240,11 @@
   stats::setNames(counts, processes)
 }
 
-# The number of events of each process that the jump time variables of
-# `specs` (see .jump_specs()) need tracked: for the kth event of several
+# The number of events of each process that the jump time variables of `specs`
+# (see .event_time_covariates()) need tracked: for the kth event of several
 # processes, k of each, or as many as it can have by `upper` (see
-# .count_upper()). It is an error if the processes can't have k events
-# together. A named numeric vector for the processes of `upper`.
+# .count_upper()). It is an error if the processes can't have k events together.
+# A named numeric vector for the processes of `upper`.
 .needed_counts <- function(specs, upper) {
   needed <- stats::setNames(numeric(length(upper)), names(upper))
   for (spec in specs) {
