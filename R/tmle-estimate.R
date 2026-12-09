@@ -592,9 +592,10 @@ tmle_estimate <- function(
 
     if (iter == 1) {
       se.init <- sqrt(mean(eic^2 / n))
-    }
 
-    target.se <- sqrt(mean(eic^2 / n))
+      # In practice much more stable:
+      target.se <- sqrt(mean(eic^2 / n))
+    }
 
     if (one_step) {
       one.step.est <- mean(eic + target.est)
