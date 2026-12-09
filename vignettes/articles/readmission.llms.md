@@ -172,9 +172,9 @@ halved
 #> TMLE estimate of risk(death)
 #> under scale_intensity(readmission = 0.5)
 #> 
-#>    target  estimate         se     lower     upper
-#>    <char>     <num>      <num>     <num>     <num>
-#> 1:  death 0.2080728 0.02682565 0.1554955 0.2606501
+#>    target  estimate         se     lower    upper
+#>    <char>     <num>      <num>     <num>    <num>
+#> 1:  death 0.2080728 0.02602762 0.1570596 0.259086
 #> 
 #> Initial estimate: 0.2301; converged after 1 targeting step
 ```
@@ -199,9 +199,9 @@ curve
 #>    alpha target exposure_estimate exposure_se  estimate         se     lower
 #>    <num> <char>             <num>       <num>     <num>      <num>     <num>
 #> 1:  0.00  death         0.0000000  0.00000000 0.1494664 0.02227752 0.1058032
-#> 2:  0.25  death         0.1952471  0.01535786 0.1850900 0.02786451 0.1304766
-#> 3:  0.50  death         0.4156054  0.03173125 0.2080728 0.02716401 0.1548323
-#> 4:  0.75  death         0.6874005  0.05403058 0.2299393 0.02279450 0.1852630
+#> 2:  0.25  death         0.1952471  0.01627035 0.1850900 0.02786451 0.1304766
+#> 3:  0.50  death         0.4156054  0.03440070 0.2080728 0.02716401 0.1548323
+#> 4:  0.75  death         0.6874005  0.05557161 0.2299393 0.02279450 0.1852630
 #> 5:  1.00  death         1.0753699  0.10381556 0.2650257 0.02297042 0.2200045
 #>        upper
 #>        <num>
@@ -263,9 +263,9 @@ calibrated
 #> 2:    theta 0.8602959 0.08305245 0.6975161 1.0230757
 #> 
 #> Estimates under the calibrated intervention:
-#>    target  estimate         se     lower     upper  se_crude
-#>    <char>     <num>      <num>     <num>     <num>     <num>
-#> 1:  death 0.2438145 0.02240827 0.1998952 0.2877339 0.0222625
+#>    target  estimate         se     lower     upper   se_crude
+#>    <char>     <num>      <num>     <num>     <num>      <num>
+#> 1:  death 0.2438145 0.02240827 0.1998952 0.2877339 0.02223035
 ```
 
 To get there, the readmission hazard has to be scaled by 0.87, and the risk of death falls by 2.1 percentage points.
@@ -295,7 +295,7 @@ treated_calibrated
 #> Estimates under the calibrated intervention:
 #>    target  estimate         se     lower     upper   se_crude
 #>    <char>     <num>      <num>     <num>     <num>      <num>
-#> 1:  death 0.3620393 0.04636563 0.2711643 0.4529143 0.04093616
+#> 1:  death 0.3620393 0.04636563 0.2711643 0.4529143 0.04218571
 ```
 
 To give treated patients the same readmission rate as untreated patients, their readmission hazard has to be multiplied by 1.41. `calibrated_contrasts()` then splits the total effect into the part that goes through readmissions and the rest:
@@ -462,9 +462,9 @@ check$covered <- check$lower <= check$truth & check$truth <= check$upper
 check[, c("intervention", "estimate", "lower", "upper", "truth", "covered")]
 #>    intervention  estimate     lower     upper   truth covered
 #>          <char>     <num>     <num>     <num>   <num>  <lgcl>
-#> 1:     observed 0.2557241 0.2121932 0.2992549 0.26258    TRUE
-#> 2:       halved 0.2152627 0.1718809 0.2586446 0.23018    TRUE
-#> 3:         none 0.1856285 0.1287368 0.2425202 0.18910    TRUE
+#> 1:     observed 0.2557241 0.2121853 0.2992628 0.26258    TRUE
+#> 2:       halved 0.2152627 0.1717005 0.2588250 0.23018    TRUE
+#> 3:         none 0.1856285 0.1280203 0.2432367 0.18910    TRUE
 #> 4:   calibrated 0.2433177 0.2005499 0.2860855 0.25196    TRUE
 ```
 
@@ -591,10 +591,10 @@ rbind(
   split_observed$estimate,
   split_halved$estimate
 )
-#>    target  estimate         se     lower    upper
-#>    <char>     <num>      <num>     <num>    <num>
-#> 1:  death 0.2663451 0.02270342 0.2218472 0.310843
-#> 2:  death 0.2043979 0.02222036 0.1608468 0.247949
+#>    target  estimate         se     lower     upper
+#>    <char>     <num>      <num>     <num>     <num>
+#> 1:  death 0.2663451 0.02270342 0.2218472 0.3108430
+#> 2:  death 0.2043979 0.02138403 0.1624860 0.2463098
 ```
 
 With fewer readmissions, patients more often keep their baseline index, so halving the readmission hazard also changes the risk of death through the index. The model with the baseline index misses this path. Here the risk of death falls from 0.266 to 0.204, compared with 0.265 to 0.208 in that model.

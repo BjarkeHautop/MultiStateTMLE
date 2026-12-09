@@ -164,7 +164,7 @@ curve
 #>    alpha target exposure_estimate exposure_se  estimate         se     lower
 #>    <num> <char>             <num>       <num>     <num>      <num>     <num>
 #> 1:  0.00  death         0.0000000  0.00000000 0.2336750 0.03966975 0.1559237
-#> 2:  0.25  death         0.1145766  0.01453457 0.2644432 0.03553681 0.1947923
+#> 2:  0.25  death         0.1145766  0.01479817 0.2644432 0.03553681 0.1947923
 #> 3:  0.50  death         0.2169103  0.02428345 0.2906665 0.03374676 0.2245241
 #> 4:  1.00  death         0.3687958  0.03488168 0.3326759 0.03427321 0.2655017
 #> 5:  1.50  death         0.4790098  0.03999024 0.3645547 0.03712284 0.2917953
@@ -349,7 +349,7 @@ treated_calibrated
 #> Estimates under the calibrated intervention:
 #>    target  estimate         se    lower     upper   se_crude
 #>    <char>     <num>      <num>    <num>     <num>      <num>
-#> 1:  death 0.3112979 0.06357508 0.186693 0.4359028 0.06411261
+#> 1:  death 0.3112979 0.06357508 0.186693 0.4359028 0.06622773
 ```
 
 Giving treated patients the risk of illness they would have had on placebo requires multiplying their illness hazard by about 2.7. The three fits are combined with `calibrated_contrasts()`:
