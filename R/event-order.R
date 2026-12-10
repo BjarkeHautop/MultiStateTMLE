@@ -27,8 +27,9 @@
 #' terminal event or censoring, in the new order, are dropped, such as a
 #' treatment started on the day of death when death comes first.
 #'
-#' With `unit`, give `tau` on the grid, as a whole number of cells, so that
-#' events in the last cell before `tau` are counted.
+#' With `unit`, the time horizon `tau` of [fit_initial()] is also a cell
+#' boundary: the cell containing `tau` is split there, so that rounding
+#' never moves an event from after `tau` to before it, or the reverse.
 #'
 #' @param ... The blocks, in order: character vectors of process names. Each
 #'   process of `models` in [fit_initial()] must be in exactly one block,
@@ -124,11 +125,12 @@ print.event_order <- function(x, ...) {
 
 # Apply event order `order` to `data` (a data.frame with id, time, event).
 # `processes` are the names of the modelled processes, `censoring` the
-# censoring process. Returns list(data, ties): `data` with the new times
+# censoring process, `tau` (optional) the time horizon, which is made a cell
+# boundary. Returns list(data, ties): `data` with the new times
 # and without the dropped events, in the order of id and time, and `ties`,
 # list(pairs, reordered, dropped): the pairs of processes in one cell of one
 # individual (in the order of `data`), and the events dropped, by process.
-.apply_event_order <- function(data, order, processes, censoring) {
+.apply_event_order <- function(data, order, processes, censoring, tau = NULL) {
   blocks <- order$blocks
   procs <- unlist(blocks, use.names = FALSE)
   unknown <- setdiff(procs, processes)
@@ -165,11 +167,20 @@ print.event_order <- function(x, ...) {
   if (!is.null(order$unit)) {
     unit <- order$unit
     x[, .cell := pmax(1, ceiling(time / unit - 1e-9)) * unit]
-    width <- unit
+    x[, .width := unit]
+    # tau is a cell boundary: the cell containing it is split there, so no
+    # event crosses tau.
+    if (!is.null(tau)) {
+      split <- x$.cell - unit < tau & x$.cell > tau
+      before <- split & x$time <= tau
+      after <- split & x$time > tau
+      x[before, `:=`(.width = tau - (.cell - unit), .cell = tau)]
+      x[after, .width := .cell - tau]
+    }
   } else {
     x[, .cell := time]
     gaps <- diff(sort(unique(c(0, x$time))))
-    width <- if (length(gaps) > 0) min(gaps[gaps > 0]) / 2 else 1
+    x[, .width := if (length(gaps) > 0) min(gaps[gaps > 0]) / 2 else 1]
   }
 
   # The pairs of processes in one cell of one individual.
@@ -187,7 +198,7 @@ print.event_order <- function(x, ...) {
   x[, .block := block.of[.event.chr]]
   setorderv(x, c("id", ".cell", ".block", ".row"))
   x[, `:=`(.r = seq_len(.N), .R = .N), by = c("id", ".cell", ".block")]
-  x[, time := .cell - (K - .block + 1 - .r / .R) / K * width]
+  x[, time := .cell - (K - .block + 1 - .r / .R) / K * .width]
 
   # Drop everything after the first terminal or censoring event.
   setorderv(x, c("id", "time"))
@@ -196,7 +207,7 @@ print.event_order <- function(x, ...) {
   dropped <- x[.after == TRUE, list(N = .N), by = list(event = .event.chr)]
   x <- x[.after == FALSE]
 
-  x[, c(".event.chr", ".row", ".cell", ".block", ".r", ".R", ".end", ".after") := NULL]
+  x[, c(".event.chr", ".row", ".cell", ".width", ".block", ".r", ".R", ".end", ".after") := NULL]
   list(
     data = as.data.frame(x),
     ties = list(pairs = pairs[], dropped = dropped[])

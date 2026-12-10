@@ -156,3 +156,34 @@ test_that("data without ties fit as before when no event_order is given", {
   )
   expect_null(fit$ties)
 })
+
+test_that("with unit, no event crosses tau", {
+  # Cells of width 1 and tau = 2.5: the cell (2, 3] is split at 2.5.
+  dt <- data.frame(
+    id = c(1, 1, 2, 2, 3),
+    time = c(2.2, 2.4, 2.7, 2.9, 2.5),
+    event = c("poor", "death", "poor", "death", "death")
+  )
+  out <- .apply_event_order(
+    dt,
+    event_order("poor", "death", unit = 1),
+    processes = c("poor", "death", "censoring"),
+    censoring = "censoring",
+    tau = 2.5
+  )
+  d <- as.data.table(out$data)
+  # Before tau: in (2, 2.5], blocks at 2.5 - (3 - k) / 3 * 0.5.
+  expect_equal(d[id == 1, time], c(2.5 - 2 / 3 * 0.5, 2.5 - 1 / 3 * 0.5))
+  expect_true(all(d[id %in% c(1, 3), time] <= 2.5))
+  # After tau: in (2.5, 3], never moved to before tau.
+  expect_true(all(d[id == 2, time] > 2.5))
+  expect_equal(d[id == 2, time], c(3 - 2 / 3 * 0.5, 3 - 1 / 3 * 0.5))
+  # Without tau, the death of individual 2 at 2.7 would fall before 2.5.
+  out0 <- .apply_event_order(
+    dt,
+    event_order("poor", "death", unit = 1),
+    processes = c("poor", "death", "censoring"),
+    censoring = "censoring"
+  )
+  expect_true(any(as.data.table(out0$data)[id == 2, time] < 2.5))
+})

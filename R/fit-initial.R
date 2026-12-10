@@ -281,7 +281,8 @@ fit_initial <- function(
       data,
       event_order,
       processes = names(models),
-      censoring = censoring
+      censoring = censoring,
+      tau = tau
     )
     data <- ordered$data
     ties <- ordered$ties
