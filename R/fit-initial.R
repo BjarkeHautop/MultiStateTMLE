@@ -52,12 +52,31 @@
 #'     SuperLearner library, such as one with `"SL.hal9001"` added.
 #' @param hal_control A named list of settings for processes fitted with
 #'   `fit = "hal"`, see Details.
+#' @param event_order Optional [event_order()]: the order of the events of
+#'   one individual at the same time, and optionally a grid of cells (such
+#'   as days) to round the event times to. Required when an individual has
+#'   several events at the same time, which the hazards and the recursion
+#'   can't otherwise order. See Ties.
 #' @param verbose Logical. If `TRUE`, print model fits and progress.
 #'
 #' @section Parallel computation:
 #' The hazards in each state are predicted in parallel on the
 #' [mirai::daemons()] set in the session, if any, such as
 #' `mirai::daemons(4)` for 4 local processes.
+#'
+#' @section Ties:
+#' The hazards and the backward recursion of [tmle_estimate()] assume that
+#' an individual has at most one event at a time. When data record time in
+#' days or visits, events of one individual can share a time, such as a
+#' covariate measured at a visit and a treatment started at that visit. An
+#' [event_order()] in `event_order` places them in a fixed order of blocks
+#' of processes, the same for all individuals, as the order of covariates,
+#' treatment and outcome within an interval in discrete time. Without it,
+#' such data give an error that lists the processes at the same time. The
+#' element `ties` of the result gives the pairs of processes that shared a
+#' cell within an individual, whether the order changed them
+#' (`reordered`), and the events dropped after a terminal event or
+#' censoring.
 #'
 #' @section Counts:
 #' A process used in a model or an `at_risk` condition enters as its number
@@ -222,6 +241,7 @@ fit_initial <- function(
   state_variables = list(),
   control = list(),
   hal_control = list(),
+  event_order = NULL,
   verbose = FALSE
 ) {
   checkmate::assert_data_frame(data, min.rows = 1)
@@ -229,6 +249,7 @@ fit_initial <- function(
     names(data),
     must.include = c("id", "time", "event")
   )
+  checkmate::assert_class(event_order, "event_order", null.ok = TRUE)
   models <- .as_hazard_models(models)
   checkmate::assert_string(censoring)
   if (!censoring %in% names(models)) {
@@ -250,6 +271,26 @@ fit_initial <- function(
       paste(unmodelled, collapse = ", "),
       "."
     )
+  }
+
+  # Events of one individual at the same time: ordered by event_order, or
+  # an error.
+  ties <- NULL
+  if (!is.null(event_order)) {
+    ordered <- .apply_event_order(
+      data,
+      event_order,
+      processes = names(models),
+      censoring = censoring
+    )
+    data <- ordered$data
+    ties <- ordered$ties
+    events <- as.character(data[["event"]])
+  } else {
+    pairs <- .tied_pairs(data)
+    if (nrow(pairs) > 0) {
+      .ties_error(pairs)
+    }
   }
 
   # Integer codes for the internal `delta` column: 0 for censoring and
@@ -331,6 +372,8 @@ fit_initial <- function(
   )
   fit$models <- models
   fit$state_variables <- state_variables
+  fit$event_order <- event_order
+  fit$ties <- ties
   fit$processes <- data.table(
     name = fit$processes$name,
     type = fit$processes$type,
