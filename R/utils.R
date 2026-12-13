@@ -15,7 +15,8 @@
   max_iter = 10,
   min_iter = 0,
   truncate_weights = Inf,
-  reduced_weights = FALSE
+  reduced_weights = FALSE,
+  chunk_rows = 5e5
 )
 
 # Validate the `control` argument of tmle_estimate() and fill in its
@@ -46,6 +47,11 @@
     .var.name = "control$max_iter"
   )
   checkmate::assert_count(control$min_iter, .var.name = "control$min_iter")
+  checkmate::assert_number(
+    control$chunk_rows,
+    lower = 1,
+    .var.name = "control$chunk_rows"
+  )
   checkmate::assert_number(
     control$truncate_weights,
     lower = .Machine$double.eps,

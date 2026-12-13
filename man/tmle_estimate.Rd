@@ -38,6 +38,11 @@ the estimated risk; the computation time is roughly proportional to
 \code{1 / block_size}.
 \item \code{target_by_state} (\code{FALSE}): if \code{TRUE}, use state-specific clever
 covariates in the targeting step.
+\item \code{chunk_rows} (\code{5e5}): without parallel workers, the backward
+recursion runs over blocks of whole individuals of about this many
+rows of the long data, one after the other, so that its working
+memory does not grow with the sample size. \code{Inf} runs all rows at
+once. The estimates do not depend on it.
 \item \code{conv_const} (\code{1}): positive number. The TMLE iterations stop when the
 absolute mean of the efficient influence curve falls below
 \code{conv_const * se / log(n)}.

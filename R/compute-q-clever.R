@@ -44,6 +44,13 @@
 # The recursion runs backwards over the rows of all ids at once: step k
 # updates the row k rows before the last of each id that has more than k
 # rows.
+#
+# `hazard_rows` (NULL: the rows of dt) are the rows of the hazard matrices
+# that the rows of dt correspond to, so that a block of ids can be run on
+# the full matrices without copying them. `hazard_scale` is a factor per
+# process (named; missing processes 1) that the hazards are multiplied by
+# where they are read, so that a scaling of a whole process (a constant
+# intervention factor, a targeting step) needs no new matrix.
 .q_clever_columns <- function(
   dt,
   hazards,
@@ -55,7 +62,9 @@
   get_years_lost = FALSE,
   years_lost_block_size = 10,
   years_lost_tau = NULL,
-  clever_by_state = FALSE
+  clever_by_state = FALSE,
+  hazard_rows = NULL,
+  hazard_scale = NULL
 ) {
   states <- space$states
   if (is.null(states) || nrow(states) == 0) {
@@ -99,8 +108,19 @@
     return(list(Q = rep(0, N)))
   }
   found_names <- names(hazards)
+  if (is.null(hazard_rows)) {
+    hazard_rows <- seq_len(N)
+    identity_rows <- TRUE
+  } else {
+    if (length(hazard_rows) != N) {
+      stop("Internal error: hazard_rows must have one entry per row of dt.", call. = FALSE)
+    }
+    identity_rows <- FALSE
+  }
   hazard_mats <- lapply(hazards, function(h) {
-    if (!identical(dim(h), c(N, S))) {
+    ok <- if (identity_rows) identical(dim(h), c(N, S)) else
+      ncol(h) == S && nrow(h) >= max(hazard_rows)
+    if (!ok) {
       stop(
         "Internal error: hazards must be one row per row of dt and one column per state.",
         call. = FALSE
@@ -108,6 +128,21 @@
     }
     h
   })
+  scale_of <- vapply(found_names, function(name) {
+    if (!is.null(hazard_scale) && name %in% names(hazard_scale)) {
+      as.numeric(hazard_scale[[name]])
+    } else {
+      1
+    }
+  }, numeric(1))
+  # The hazards of process `name` at the rows `rows` of dt, as a
+  # length(rows) x S matrix, with its factor.
+  hz <- function(name, rows) {
+    h <- hazard_mats[[name]][hazard_rows[rows], , drop = FALSE]
+    sc <- scale_of[[name]]
+    if (sc != 1) h <- h * sc
+    h
+  }
 
   # Partition discovered names into stateful (those in state_processes) and terminal (the rest)
   stateful_names <- intersect(found_names, state_processes)
@@ -173,7 +208,7 @@
   target_recurrent <- identical(target_type, "recurrent")
   target_terminal_or_recurrent <- target_terminal | target_recurrent
   target_name_in_states <- target_name %in% names(states)
-  target_hazard <- hazard_mats[[target_name]]
+  has_target_hazard <- !is.null(hazard_mats[[target_name]])
 
   is_recurrent_state_processes <-
     target_recurrent * (state_processes == target_name)
@@ -188,7 +223,7 @@
   # Immediate reward of terminal and recurrent targets: the target's hazard,
   # in the states where it counts.
   reward <- function(rows) {
-    h <- target_hazard[rows, , drop = FALSE]
+    h <- hz(target_name, rows)
     if (is_target_only_in_state) {
       h <- h * rep(target_only, each = length(rows))
     }
@@ -197,14 +232,10 @@
 
   # ---- backward recursion
 
-  ## Precompute hazard sums
-  P_out <- Reduce(
-    `+`,
-    hazard_mats[c(terminal_names, stateful_names)],
-    init = matrix(0, nrow = N, ncol = S)
-  )
-  P_stay <- 1 - P_out
-  rm(P_out)
+  ## No full rows x states matrix of the probability of no jump: each step
+  ## starts from Qn and subtracts h * Qn for every process that leaves the
+  ## state, which is (1 - sum of the hazards) * Qn + sum over the jumps of
+  ## h * Qn_jump, with each hazard read once.
   jump_procs <- which(state_processes %in% names(hazard_mats))
 
   s_vec <- as.integer(dt[["state"]])
@@ -220,7 +251,7 @@
 
     Q_mat <- matrix(0, nrow = n, ncol = S)
     rows_end <- rows[end]
-    if (!is.null(target_hazard)) {
+    if (has_target_hazard) {
       Q_mat[end, ] <- reward(rows_end)
     }
     Q_mat[end, already_idx] <- 1
@@ -231,7 +262,10 @@
       g <- rows[l]
       Qn <- Q_mat[l + 1L, , drop = FALSE]
 
-      Qt <- P_stay[g, , drop = FALSE] * Qn
+      Qt <- Qn
+      for (name in terminal_names) {
+        Qt <- Qt - hz(name, g) * Qn
+      }
       for (j in jump_procs) {
         if (timed[j]) {
           succ <- jumps[[j]][time_idx[g], , drop = FALSE]
@@ -242,12 +276,10 @@
         } else {
           Qn_jump <- Qn[, jumps[[j]], drop = FALSE]
         }
-        Qt <- Qt +
-          hazard_mats[[state_processes[j]]][g, , drop = FALSE] *
-            Qn_jump
+        Qt <- Qt + hz(state_processes[j], g) * (Qn_jump - Qn)
       }
 
-      if (target_terminal_or_recurrent && !is.null(target_hazard)) {
+      if (target_terminal_or_recurrent && has_target_hazard) {
         Qt <- Qt + reward(g)
       }
       Qt[, already_idx] <- 1
