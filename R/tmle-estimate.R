@@ -480,7 +480,7 @@ tmle_estimate <- function(
   # has not been rewritten here (`modified`) is skipped.
   col.max <- stats::setNames(vector("list", length(hazards)), names(hazards))
   modified <- stats::setNames(rep(FALSE, length(hazards)), names(hazards))
-  column_max <- function(h) vapply(seq_len(ncol(h)), function(j) max(h[, j]), numeric(1))
+  column_max <- .column_max
   for (name.kk in intersect(names(alpha), names(hazards))) {
     # rewritten above unless the factor is a single number
     modified[[name.kk]] <- inherits(alpha[[name.kk]], "formula") || length(alpha[[name.kk]]) != 1

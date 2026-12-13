@@ -229,8 +229,11 @@
 }
 
 # Predict the hazard increments of the processes `targets` in every state
-# of `states`, at each row of tmp.long: a list named by process of matrices
-# with a row per row of tmp.long and a column per state.
+# of `states`, at each row of tmp.long: a list named by process of the
+# rows x states matrices, each stored by its distinct columns (see
+# .state_hazard()): the hazard of a process is predicted once for each
+# combination of the state variables its model uses and its at-risk
+# indicator, not once per state.
 .predict_states <- function(
   tmp.long,
   targets,
@@ -262,16 +265,28 @@
     report = if (verbose) .states_to_report(state.ids) else integer(),
     n.states = length(state.ids)
   )
+  # Join the chunks: their distinct columns, without the ones a later chunk
+  # shares with an earlier one, and the column of each state.
   lapply(stats::setNames(nm = targets), function(name) {
-    do.call(cbind, lapply(outs, `[[`, name))
+    parts <- lapply(outs, `[[`, name)
+    keys <- unlist(lapply(parts, `[[`, "keys"))
+    mat <- do.call(cbind, lapply(parts, `[[`, "mat"))
+    first <- !duplicated(keys)
+    if (!all(first)) {
+      mat <- mat[, first, drop = FALSE]
+    }
+    state.keys <- unlist(lapply(parts, `[[`, "state_keys"))
+    .state_hazard(mat, match(state.keys, keys[first]))
   })
 }
 
 # The hazard increments of .predict_states() in the states `chunk`, for each
 # row of `tmp.state` with its state variables set to those of the state: a
-# list named by process of matrices with a column per state of `chunk`.
-# Progress is reported for the states in `report` (only shown when not run
-# on a worker).
+# list named by process of `mat`, a matrix with a column per distinct
+# prediction, `keys`, what each column of `mat` was predicted for (the
+# at-risk indicator and the values of the state variables the model uses),
+# and `state_keys`, the key of each state of `chunk`. Progress is reported
+# for the states in `report` (only shown when not run on a worker).
 .predict_state_chunk <- function(
   chunk,
   tmp.state,
@@ -284,21 +299,54 @@
   n.states
 ) {
   state.vars <- setdiff(names(states), "state")
+  # The key of each process in each state of the chunk: its at-risk
+  # indicator and the values of the state variables its model uses. States
+  # with the same key have the same predictions.
+  used <- lapply(stats::setNames(nm = targets), function(name) {
+    .model_state_vars(cox[[name]][["fit"]], state.vars)
+  })
+  at.risk.of <- lapply(stats::setNames(nm = targets), function(name) {
+    vapply(chunk, function(state.jj) {
+      if (name %in% names(at.risks)) {
+        a <- as.logical(at.risks[[name]](states[state.jj]))
+        if (length(a) != 1 || is.na(a)) NA else a
+      } else {
+        TRUE
+      }
+    }, logical(1))
+  })
+  state.keys <- lapply(stats::setNames(nm = targets), function(name) {
+    vals <- lapply(used[[name]], function(v) format(states[[v]][chunk], digits = 17))
+    # an at-risk condition that does not give one value per state: no
+    # sharing (every state its own column)
+    risk <- at.risk.of[[name]]
+    risk.key <- ifelse(is.na(risk), paste0("state", chunk), as.character(risk))
+    do.call(paste, c(list(risk.key), vals, sep = "|"))
+  })
+  first.of <- lapply(state.keys, function(k) !duplicated(k))
   out <- lapply(stats::setNames(nm = targets), function(name) {
-    matrix(0, nrow = nrow(tmp.state), ncol = length(chunk))
+    list(
+      mat = matrix(0, nrow = nrow(tmp.state), ncol = sum(first.of[[name]])),
+      keys = state.keys[[name]][first.of[[name]]],
+      state_keys = state.keys[[name]]
+    )
   })
   for (jj in seq_along(chunk)) {
     state.jj <- chunk[jj]
     if (state.jj %in% report) {
       message("State ", state.jj, "/", n.states)
     }
+    todo <- targets[vapply(targets, function(name) first.of[[name]][jj], logical(1))]
+    if (length(todo) == 0) {
+      next
+    }
     row <- states[state.jj]
     for (varname in state.vars) {
       tmp.state[[varname]] <- row[[varname]]
     }
-    for (name in targets) {
+    for (name in todo) {
       at.risk <- if (name %in% names(at.risks)) at.risks[[name]](row) else TRUE
-      out[[name]][, jj] <- .cox_increment(
+      out[[name]]$mat[, sum(first.of[[name]][seq_len(jj)])] <- .cox_increment(
         cox[[name]][["fit"]],
         tmp.state,
         dhazards[[name]],
@@ -414,6 +462,31 @@
 .as_probabilities_by_state <- function(hazards, use_exponential, verbose) {
   for (name in names(hazards)) {
     h <- hazards[[name]]
+    if (inherits(h, "state_hazard")) {
+      # the transform is by column: apply it to the distinct columns
+      m <- h$mat
+      above.u <- if (use_exponential) {
+        seq_len(ncol(m))
+      } else {
+        which(colSums(m > 1) > 0)
+      }
+      if (length(above.u) == 0) {
+        next
+      }
+      if (!use_exponential && verbose) {
+        message(
+          "Transforming the hazard of ",
+          name,
+          " in state ",
+          paste(which(h$col %in% above.u), collapse = ", "),
+          " with 1 - exp(-x) to avoid values > 1."
+        )
+      }
+      m[, above.u] <- 1 - exp(-m[, above.u])
+      h$mat <- m
+      hazards[[name]] <- h
+      next
+    }
     above <- if (use_exponential) {
       seq_len(ncol(h))
     } else {
