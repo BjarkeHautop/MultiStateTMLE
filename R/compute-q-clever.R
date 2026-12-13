@@ -148,7 +148,7 @@
   # The hazards of process `name` at the rows `rows` of dt, as a
   # length(rows) x S matrix, with its factor.
   hz <- function(name, rows) {
-    h <- hazard_mats[[name]][hazard_rows[rows], , drop = FALSE]
+    h <- hazard_mats[[name]][if (identity_rows) rows else hazard_rows[rows], , drop = FALSE]
     sc <- scale_of[[name]]
     if (sc != 1) h <- h * sc
     h
@@ -242,10 +242,14 @@
 
   # ---- backward recursion
 
-  ## No full rows x states matrix of the probability of no jump: each step
-  ## starts from Qn and subtracts h * Qn for every process that leaves the
-  ## state, which is (1 - sum of the hazards) * Qn + sum over the jumps of
-  ## h * Qn_jump, with each hazard read once.
+  ## The probability of no jump in each state at each row of dt. dt is one
+  ## block of ids (see .row_blocks() in tmle_estimate()), so this is a
+  ## matrix of the size of the block, computed once per call; each step then
+  ## reads its rows, as before the blocks.
+  P_stay <- matrix(1, nrow = N, ncol = S)
+  for (name in c(terminal_names, stateful_names)) {
+    P_stay <- P_stay - hz(name, seq_len(N))
+  }
   jump_procs <- which(state_processes %in% names(hazard_mats))
 
   s_vec <- as.integer(dt[["state"]])
@@ -272,10 +276,7 @@
       g <- rows[l]
       Qn <- Q_mat[l + 1L, , drop = FALSE]
 
-      Qt <- Qn
-      for (name in terminal_names) {
-        Qt <- Qt - hz(name, g) * Qn
-      }
+      Qt <- P_stay[g, , drop = FALSE] * Qn
       for (j in jump_procs) {
         if (timed[j]) {
           succ <- jumps[[j]][time_idx[g], , drop = FALSE]
@@ -286,7 +287,7 @@
         } else {
           Qn_jump <- Qn[, jumps[[j]], drop = FALSE]
         }
-        Qt <- Qt + hz(state_processes[j], g) * (Qn_jump - Qn)
+        Qt <- Qt + hz(state_processes[j], g) * Qn_jump
       }
 
       if (target_terminal_or_recurrent && has_target_hazard) {
@@ -330,14 +331,11 @@
       g <- rows[l]
       Qn <- Q_mat[l + 1L, , drop = FALSE]
       Dn <- D_mat[l + 1L, , drop = FALSE]
-      Dt <- Dn
-      for (name in terminal_names) {
-        Dt <- Dt - hz(name, g) * Dn
-      }
+      Dt <- P_stay[g, , drop = FALSE] * Dn
       for (j in jump_procs) {
-        Dt <- Dt + hz(state_processes[j], g) * (after_jump(Dn, l, g, j) - Dn)
+        Dt <- Dt + hz(state_processes[j], g) * after_jump(Dn, l, g, j)
         if (j == jz) {
-          h_base <- hazard_mats[[z_name]][hazard_rows[g], , drop = FALSE] *
+          h_base <- hazard_mats[[z_name]][if (identity_rows) g else hazard_rows[g], , drop = FALSE] *
             derivative_scale
           Dt <- Dt + h_base * (after_jump(Qn, l, g, j) - Qn)
         }

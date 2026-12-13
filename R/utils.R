@@ -16,7 +16,8 @@
   min_iter = 0,
   truncate_weights = Inf,
   reduced_weights = FALSE,
-  chunk_rows = 5e5,
+  chunk_rows = NULL,
+  chunk_gb = 1,
   derivative = "finite_difference"
 )
 
@@ -56,7 +57,14 @@
   checkmate::assert_number(
     control$chunk_rows,
     lower = 1,
+    null.ok = TRUE,
     .var.name = "control$chunk_rows"
+  )
+  checkmate::assert_number(
+    control$chunk_gb,
+    lower = 1e-6,
+    finite = TRUE,
+    .var.name = "control$chunk_gb"
   )
   checkmate::assert_number(
     control$truncate_weights,

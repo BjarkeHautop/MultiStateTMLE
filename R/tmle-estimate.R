@@ -31,11 +31,14 @@
 #'     `1 / block_size`.
 #'   * `target_by_state` (`FALSE`): if `TRUE`, use state-specific clever
 #'     covariates in the targeting step.
-#'   * `chunk_rows` (`5e5`): without parallel workers, the backward
-#'     recursion runs over blocks of whole individuals of about this many
-#'     rows of the long data, one after the other, so that its working
-#'     memory does not grow with the sample size. `Inf` runs all rows at
-#'     once. The estimates do not depend on it.
+#'   * `chunk_gb` (`1`): without parallel workers, the backward recursion
+#'     runs over blocks of whole individuals, one after the other, so that
+#'     its working memory does not grow with the sample size: blocks of
+#'     about as many rows of the long data as keep its working matrices
+#'     (rows x states) at about this many GB in all. The estimates do not
+#'     depend on it.
+#'   * `chunk_rows` (`NULL`): the block size in rows instead, if given;
+#'     `Inf` runs all rows at once.
 #'   * `derivative` (`"finite_difference"`): how [intervention_curve()] and
 #'     [calibrate()] estimate the derivative of a risk in the factor alpha:
 #'     `"finite_difference"` (two more fits at alpha +- h), `"analytic"`
@@ -485,6 +488,11 @@ tmle_estimate <- function(
     # rewritten above unless the factor is a single number
     modified[[name.kk]] <- inherits(alpha[[name.kk]], "formula") || length(alpha[[name.kk]]) != 1
   }
+  max.rows <- if (is.null(control$chunk_rows)) {
+    max(1, floor(control$chunk_gb * 1024^3 / (8 * max(1, S) * 4)))
+  } else {
+    control$chunk_rows
+  }
   apply_cap <- function() {
     for (name in names(hazards)) {
       sc <- hazard.scale[[name]]
@@ -625,10 +633,12 @@ tmle_estimate <- function(
       }
     }
     if (.n_workers() <= 1) {
-      # Without workers: blocks of whole ids of about control$chunk_rows rows,
+      # Without workers: blocks of whole ids of about max.rows rows (from
+      # control$chunk_rows, or else from control$chunk_gb: about four rows x
+      # states matrices of doubles live in the recursion of a block),
       # one after the other, reading the hazard matrices by row (no copies),
       # so that the recursion's working matrices scale with the block.
-      q.cols <- lapply(.row_blocks(inputs[["id"]], control$chunk_rows), function(rows) {
+      q.cols <- lapply(.row_blocks(inputs[["id"]], max.rows), function(rows) {
         do.call(.q_clever_columns, c(
           list(dt = if (length(rows) == nrow(inputs)) inputs else inputs[rows],
                hazards = hazards, hazard_rows = rows),

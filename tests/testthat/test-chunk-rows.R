@@ -41,3 +41,13 @@ test_that("a constant factor as a number (scaled where read) and as a formula (a
     expect_equal(as.number$eic, as.formula$eic, tolerance = 1e-10)
   }
 })
+
+test_that("blocks from the memory budget control$chunk_gb give the same estimates", {
+  fit <- fit_initial(illness_death, models = illness.death.models, tau = 1)
+  one <- tmle_estimate(fit, risk(death), scale_intensity(illness = 0.5))
+  # a tiny budget: blocks of a few rows
+  many <- tmle_estimate(fit, risk(death), scale_intensity(illness = 0.5),
+                        control = list(chunk_gb = 1e-6))
+  expect_equal(many$estimate, one$estimate, tolerance = 1e-10)
+  expect_equal(many$eic, one$eic, tolerance = 1e-10)
+})
