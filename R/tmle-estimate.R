@@ -36,6 +36,12 @@
 #'     rows of the long data, one after the other, so that its working
 #'     memory does not grow with the sample size. `Inf` runs all rows at
 #'     once. The estimates do not depend on it.
+#'   * `derivative` (`"finite_difference"`): how [intervention_curve()] and
+#'     [calibrate()] estimate the derivative of a risk in the factor alpha:
+#'     `"finite_difference"` (two more fits at alpha +- h), `"analytic"`
+#'     (from the fit itself, by a second backward recursion), or `"both"`
+#'     (finite differences used, the analytic ones also reported in the
+#'     checks, to compare). Test version.
 #'   * `conv_const` (`1`): positive number. The TMLE iterations stop when the
 #'     absolute mean of the efficient influence curve falls below
 #'     `conv_const * se / log(n)`.
@@ -216,7 +222,8 @@ tmle_estimate <- function(
   intervention,
   a,
   control,
-  verbose
+  verbose,
+  derivative = NULL
 ) {
   alpha <- if (is.null(intervention)) list() else intervention$alpha
 
@@ -500,6 +507,33 @@ tmle_estimate <- function(
     invisible(NULL)
   }
 
+  # The analytic derivative in the factor of process `derivative` (see
+  # .q_clever_columns()): its factor alpha must be a single number (1 if it
+  # is not intervened on). The hazard of z without alpha is its hazards
+  # times hazard.scale / alpha, or, for alpha = 0, times the product of its
+  # targeting steps fluct.z.
+  if (!is.null(derivative)) {
+    if (target_by_state) {
+      stop("The analytic derivative is not available with target_by_state.", call. = FALSE)
+    }
+    if (is.null(hazards[[derivative]])) {
+      stop("The analytic derivative needs the hazards of ", derivative, ".", call. = FALSE)
+    }
+    alpha.z <- if (derivative %in% names(alpha)) alpha[[derivative]] else 1
+    if (inherits(alpha.z, "formula") || length(alpha.z) != 1) {
+      stop(
+        "The analytic derivative needs a single number as the factor of ",
+        derivative,
+        ".",
+        call. = FALSE
+      )
+    }
+    alpha.z <- as.numeric(alpha.z)
+    fluct.z <- 1
+    deriv.init <- NA_real_
+    deriv.final <- NA_real_
+  }
+
   #--------------------------------
   #-- tmle iterations:
 
@@ -582,6 +616,14 @@ tmle_estimate <- function(
       clever_by_state = target_by_state,
       hazard_scale = hazard.scale
     )
+    if (!is.null(derivative)) {
+      q.args$derivative_of <- derivative
+      q.args$derivative_scale <- if (alpha.z > 0) {
+        hazard.scale[[derivative]] / alpha.z
+      } else {
+        fluct.z
+      }
+    }
     if (.n_workers() <= 1) {
       # Without workers: blocks of whole ids of about control$chunk_rows rows,
       # one after the other, reading the hazard matrices by row (no copies),
@@ -628,6 +670,12 @@ tmle_estimate <- function(
 
     #-- current estimator for target parameter:
     target.est <- mean(tmp.long[, Q[1], by = "id"][[2]])
+    if (!is.null(derivative)) {
+      deriv.final <- mean(tmp.long[, dQ[1], by = "id"][[2]])
+      if (iter == 1) {
+        deriv.init <- deriv.final
+      }
+    }
 
     if (iter == 1) {
       g.est <- target.est
@@ -705,6 +753,9 @@ tmle_estimate <- function(
         if (!is.null(hazards[[name.jj]])) {
           hazard.scale[[name.jj]] <- hazard.scale[[name.jj]] * exp(eps.jj)
         }
+        if (!is.null(derivative) && name.jj == derivative) {
+          fluct.z <- fluct.z * exp(eps.jj)
+        }
       }
     }
 
@@ -749,7 +800,12 @@ tmle_estimate <- function(
       converged = stats::setNames(converged, target.name),
       weights = weights,
       n_truncated = n.truncated
-    )
+    ),
+    # d estimate / d alpha of the plug-in at the initial and at the final
+    # (targeted) hazards, with `derivative`
+    derivative = if (!is.null(derivative)) {
+      c(initial = deriv.init, final = deriv.final)
+    }
   )
 }
 

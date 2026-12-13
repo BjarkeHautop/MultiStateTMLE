@@ -51,6 +51,14 @@
 # process (named; missing processes 1) that the hazards are multiplied by
 # where they are read, so that a scaling of a whole process (a constant
 # intervention factor, a targeting step) needs no new matrix.
+#
+# With `derivative_of`, the name of a process in the state space whose
+# hazard is scaled by alpha, the list also has `dQ`: d Q / d alpha at each
+# row in its state, from a second backward recursion with the same
+# transitions and the reward h_z * (Q after a jump of z - Q without), where
+# h_z is the hazard of z without alpha (its hazards times
+# `derivative_scale`). Averaged over the first rows of the ids, it is the
+# derivative of the plug-in estimate in alpha.
 .q_clever_columns <- function(
   dt,
   hazards,
@@ -64,7 +72,9 @@
   years_lost_tau = NULL,
   clever_by_state = FALSE,
   hazard_rows = NULL,
-  hazard_scale = NULL
+  hazard_scale = NULL,
+  derivative_of = NULL,
+  derivative_scale = 1
 ) {
   states <- space$states
   if (is.null(states) || nrow(states) == 0) {
@@ -292,6 +302,52 @@
     list(Q_mat = Q_mat, nxt = nxt)
   }
 
+  # The matrix of `Mn` (rows of the next times) after a jump of the state
+  # process number j, at the rows `g` of dt (local rows `l`).
+  after_jump <- function(Mn, l, g, j) {
+    if (timed[j]) {
+      succ <- jumps[[j]][time_idx[g], , drop = FALSE]
+      matrix(Mn[cbind(rep(seq_along(l), S), as.vector(succ))], ncol = S)
+    } else {
+      Mn[, jumps[[j]], drop = FALSE]
+    }
+  }
+
+  # d Q / d alpha for the hazard of state process number jz scaled by
+  # alpha, at the rows `rows` (as in q_recursion()), from its Q_mat. The
+  # derivative of the step of q_recursion() in alpha: the same transitions
+  # applied to D, plus h_z (without alpha) times (Q after a jump of z - Q).
+  # Zero at the last row of each id (no later jump can change its Q) and in
+  # the states where a one-jump target has happened.
+  d_recursion <- function(rows, len, Q_mat, jz) {
+    n <- length(rows)
+    end <- cumsum(len)
+    D_mat <- matrix(0, nrow = n, ncol = S)
+    z_name <- state_processes[jz]
+    for (k in seq_len(max(len) - 1L)) {
+      has <- len > k
+      l <- end[has] - k
+      g <- rows[l]
+      Qn <- Q_mat[l + 1L, , drop = FALSE]
+      Dn <- D_mat[l + 1L, , drop = FALSE]
+      Dt <- Dn
+      for (name in terminal_names) {
+        Dt <- Dt - hz(name, g) * Dn
+      }
+      for (j in jump_procs) {
+        Dt <- Dt + hz(state_processes[j], g) * (after_jump(Dn, l, g, j) - Dn)
+        if (j == jz) {
+          h_base <- hazard_mats[[z_name]][hazard_rows[g], , drop = FALSE] *
+            derivative_scale
+          Dt <- Dt + h_base * (after_jump(Qn, l, g, j) - Qn)
+        }
+      }
+      Dt[, already_idx] <- 0
+      D_mat[l, ] <- Dt
+    }
+    D_mat
+  }
+
   if (!target_recurrent && target_name_in_states) {
     target_observed_by_state <- as.integer(states[[target_name]] >= 1)
   } else {
@@ -349,6 +405,22 @@
   all_rows <- seq_len(N)
   rec <- q_recursion(all_rows, id_len)
   out <- list(Q = rec$Q_mat[cbind(all_rows, s_vec)])
+
+  if (!is.null(derivative_of)) {
+    if (get_years_lost) {
+      stop("The analytic derivative is not available for years lost.", call. = FALSE)
+    }
+    jz <- match(derivative_of, state_processes)
+    if (is.na(jz) || !(jz %in% jump_procs)) {
+      stop(
+        "The analytic derivative needs the number of events of ",
+        derivative_of,
+        " in the state space and its hazards.",
+        call. = FALSE
+      )
+    }
+    out$dQ <- d_recursion(all_rows, id_len, rec$Q_mat, jz)[cbind(all_rows, s_vec)]
+  }
 
   if (compute_clever) {
     clever_obs <- clever_fun(rec, all_rows, s_vec)

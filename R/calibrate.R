@@ -23,7 +23,7 @@
 
   # The fit of `parameter` (a tmle_target, the exposure by default, as
   # solve_alpha() needs) for its first process, under scaling alpha of illness.
-  fit_at <- function(alpha, parameter = exposure, a = a_fixed) {
+  fit_at <- function(alpha, parameter = exposure, a = a_fixed, derivative = NULL) {
     .tmle_fixed(
       initial_fit,
       parameter$processes[1],
@@ -31,9 +31,16 @@
       .scale_one(z_name, alpha),
       a,
       control,
-      verbose
+      verbose,
+      derivative = derivative
     )
   }
+  # control$derivative as in intervention_curve(): "finite_difference",
+  # "analytic" (one fit at alpha-hat for the exposure, none extra for the
+  # targets), or "both" (finite differences used, analytic ones in checks).
+  use.fd <- control$derivative %in% c("finite_difference", "both")
+  use.an <- control$derivative %in% c("analytic", "both")
+  deriv.exposure.analytic <- NA_real_
 
   if (rule$rule == "level") {
     theta <- rule$value
@@ -77,11 +84,21 @@
 
     h <- 0.3 * n^(-1 / 6) * sqrt(mean(est.alpha$eic^2))
 
-    est.deriv.exposure <- estimate_derivative(
-      fit_at,
-      alpha = est.alpha$alpha_hat,
-      h = h
-    )
+    if (use.an) {
+      deriv.exposure.analytic <- fit_at(
+        alpha = est.alpha$alpha_hat,
+        derivative = z_name
+      )$derivative[["final"]]
+    }
+    est.deriv.exposure <- if (use.fd) {
+      estimate_derivative(
+        fit_at,
+        alpha = est.alpha$alpha_hat,
+        h = h
+      )
+    } else {
+      deriv.exposure.analytic
+    }
 
     alpha.eic <- (1 / est.deriv.exposure) * (theta.eic - est.alpha$eic)
   } else {
@@ -102,14 +119,26 @@
   out.target <- lapply(target$processes, function(process) {
     parameter <- target
     parameter$processes <- process
-    target.est <- fit_at(alpha = est.alpha$alpha_hat, parameter = parameter)
+    target.est <- fit_at(
+      alpha = est.alpha$alpha_hat,
+      parameter = parameter,
+      derivative = if (use.an && theta > 0) z_name
+    )
+    deriv.analytic <- NA_real_
     if (theta > 0) {
-      est.deriv.target <- estimate_derivative(
-        fit_at,
-        alpha = est.alpha$alpha_hat,
-        h = h,
-        parameter = parameter
-      )
+      if (use.an) {
+        deriv.analytic <- target.est$derivative[["final"]]
+      }
+      est.deriv.target <- if (use.fd) {
+        estimate_derivative(
+          fit_at,
+          alpha = est.alpha$alpha_hat,
+          h = h,
+          parameter = parameter
+        )
+      } else {
+        deriv.analytic
+      }
       eic <- .eic(target.est) + est.deriv.target * alpha.eic
     } else {
       est.deriv.target <- Inf
@@ -118,6 +147,7 @@
     list(
       target.est = target.est,
       est.deriv.target = est.deriv.target,
+      est.deriv.target.analytic = deriv.analytic,
       eic = eic
     )
   })
@@ -152,6 +182,11 @@
     derivative_exposure = est.deriv.exposure,
     derivative_target = per_target(function(x) x$est.deriv.target)
   )
+  if (control$derivative == "both") {
+    checks$calibration$derivative_exposure_analytic <- deriv.exposure.analytic
+    checks$calibration$derivative_target_analytic <-
+      per_target(function(x) x$est.deriv.target.analytic)
+  }
 
   structure(
     list(

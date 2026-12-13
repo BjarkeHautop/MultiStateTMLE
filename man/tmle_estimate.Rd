@@ -43,6 +43,12 @@ recursion runs over blocks of whole individuals of about this many
 rows of the long data, one after the other, so that its working
 memory does not grow with the sample size. \code{Inf} runs all rows at
 once. The estimates do not depend on it.
+\item \code{derivative} (\code{"finite_difference"}): how \code{intervention_curve()}
+and \code{calibrate()} estimate the derivative of a risk in the factor
+\code{alpha}: \code{"finite_difference"} (two more fits at \code{alpha +- h}),
+\code{"analytic"} (from the fit itself, by a second backward recursion), or
+\code{"both"} (finite differences used, the analytic ones also reported in
+the checks, to compare). Test version.
 \item \code{conv_const} (\code{1}): positive number. The TMLE iterations stop when the
 absolute mean of the efficient influence curve falls below
 \code{conv_const * se / log(n)}.
