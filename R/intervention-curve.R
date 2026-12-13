@@ -14,6 +14,10 @@
 #' @param exposure The exposure: [risk()] or [years_lost()] of the single
 #'   process whose intensity is scaled.
 #' @param alpha Non-negative numeric vector. The scalings to evaluate.
+#' @param fixed Optional [scale_intensity()] of other processes, applied with
+#'   known factors at every alpha, such as `scale_intensity(stop_treatment = 0)`
+#'   for the curve under sustained treatment. It must not include the
+#'   exposure process.
 #'
 #' @return An object of class `intervention_curve`, a list with elements:
 #'   * `estimate`: a `data.table` with one row per value of `alpha` and
@@ -83,13 +87,27 @@ intervention_curve <- function(
   alpha = seq(0, 5, length.out = 10),
   a = NULL,
   control = list(),
-  verbose = FALSE
+  verbose = FALSE,
+  fixed = NULL
 ) {
   .assert_initial_fit(initial_fit)
   .assert_target(target, initial_fit)
   .assert_target(exposure, initial_fit, "exposure")
   if (length(exposure$processes) != 1) {
     stop("`exposure` must be of a single process.")
+  }
+  if (!is.null(fixed)) {
+    if (!inherits(fixed, "tmle_intervention") || fixed$type != "scale_intensity") {
+      stop("`fixed` must be given by scale_intensity().")
+    }
+    if (exposure$processes %in% names(fixed$alpha)) {
+      stop(
+        "`fixed` must not scale the exposure process ",
+        exposure$processes,
+        ", which the curve scales by alpha."
+      )
+    }
+    .assert_intervention(fixed, initial_fit)
   }
   checkmate::assert_numeric(
     alpha,
@@ -118,7 +136,7 @@ intervention_curve <- function(
       initial_fit,
       parameter$processes[1],
       parameter,
-      .scale_one(z_name, alpha),
+      .scale_with_fixed(z_name, alpha, fixed),
       a,
       control,
       verbose,

@@ -20,15 +20,17 @@
   }
   n <- initial_fit$n
   a_fixed <- a
+  fixed <- intervention$fixed
 
   # The fit of `parameter` (a tmle_target, the exposure by default, as
-  # solve_alpha() needs) for its first process, under scaling alpha of illness.
+  # solve_alpha() needs) for its first process, under scaling alpha of the
+  # exposure process together with the known factors of `fixed`, if any.
   fit_at <- function(alpha, parameter = exposure, a = a_fixed, derivative = NULL) {
     .tmle_fixed(
       initial_fit,
       parameter$processes[1],
       parameter,
-      .scale_one(z_name, alpha),
+      .scale_with_fixed(z_name, alpha, fixed),
       a,
       control,
       verbose,
