@@ -14,6 +14,7 @@ fit_initial(
   state_variables = list(),
   control = list(),
   hal_control = list(),
+  event_order = NULL,
   verbose = FALSE
 )
 }
@@ -73,6 +74,12 @@ SuperLearner library, such as one with \code{"SL.hal9001"} added.
 \item{hal_control}{A named list of settings for processes fitted with
 \code{fit = "hal"}, see Details.}
 
+\item{event_order}{Optional \code{\link[=event_order]{event_order()}}: the order of the events of
+one individual at the same time, and optionally a grid of cells (such
+as days) to round the event times to. Required when an individual has
+several events at the same time, which the hazards and the recursion
+can't otherwise order. See Ties.}
+
 \item{verbose}{Logical. If \code{TRUE}, print model fits and progress.}
 }
 \value{
@@ -129,6 +136,22 @@ ignored: their values are recomputed from \code{event}.
 The hazards in each state are predicted in parallel on the
 \code{\link[mirai:daemons]{mirai::daemons()}} set in the session, if any, such as
 \code{mirai::daemons(4)} for 4 local processes.
+}
+
+\section{Ties}{
+
+The hazards and the backward recursion of \code{\link[=tmle_estimate]{tmle_estimate()}} assume that
+an individual has at most one event at a time. When data record time in
+days or visits, events of one individual can share a time, such as a
+covariate measured at a visit and a treatment started at that visit. An
+\code{\link[=event_order]{event_order()}} in \code{event_order} places them in a fixed order of blocks
+of processes, the same for all individuals, as the order of covariates,
+treatment and outcome within an interval in discrete time. Without it,
+such data give an error that lists the processes at the same time. The
+element \code{ties} of the result gives the pairs of processes that shared a
+cell within an individual, whether the order changed them
+(\code{reordered}), and the events dropped after a terminal event or
+censoring.
 }
 
 \section{Counts}{

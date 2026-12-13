@@ -64,6 +64,22 @@ print.initial_fit <- function(x, ...) {
     )
     print(x$state_variables[[name]])
   }
+  if (!is.null(x$event_order)) {
+    cat("\n")
+    print(x$event_order)
+    if (!is.null(x$ties) && nrow(x$ties$pairs) > 0) {
+      cat(
+        "  ",
+        sum(x$ties$pairs$N),
+        " pairs of events in one cell of one individual, ",
+        sum(x$ties$pairs$N[x$ties$pairs$reordered]),
+        " of them reordered; ",
+        sum(x$ties$dropped$N),
+        " events dropped after a terminal event or censoring\n",
+        sep = ""
+      )
+    }
+  }
   if (!is.null(x$treatment_model)) {
     cat(
       "\nTreatment model: ",
