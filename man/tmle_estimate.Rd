@@ -99,9 +99,18 @@ With \code{control$reduced_weights}, \code{total} is the product of the
 intervention and reduced weights.
 \item \code{n_truncated}: the number of individuals whose initial intervention
 weight was truncated (0 if \code{control$truncate_weights = Inf}).
+\item \code{ess}: the effective sample size of the intervention, from each
+individual's intervention weight \eqn{W} at the end of their
+follow-up (the likelihood ratio of the intervened to the observed
+processes up to then, after truncation): \code{n}, the number of
+individuals (in arm \code{a} when \code{a} is given), \code{fraction}, the
+effective sample fraction \eqn{(\bar W)^2 / \overline{W^2}}
+(1 without an intervention; \code{fraction * n} is the effective sample
+size), and \code{mean_weight}, \eqn{\bar W}, which should be close to 1.
 }
 
-\code{weights} and \code{n_truncated} are those of the first target process.
+\code{weights}, \code{n_truncated} and \code{ess} are those of the first target
+process.
 }
 
 Without a calibrated intervention it also has \code{initial_estimate}, the
