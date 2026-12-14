@@ -15,7 +15,10 @@
   max_iter = 10,
   min_iter = 0,
   truncate_weights = Inf,
-  reduced_weights = FALSE
+  reduced_weights = FALSE,
+  chunk_rows = NULL,
+  chunk_gb = 1,
+  derivative = "finite_difference"
 )
 
 # Validate the `control` argument of tmle_estimate() and fill in its
@@ -46,6 +49,23 @@
     .var.name = "control$max_iter"
   )
   checkmate::assert_count(control$min_iter, .var.name = "control$min_iter")
+  checkmate::assert_choice(
+    control$derivative,
+    c("finite_difference", "analytic", "both"),
+    .var.name = "control$derivative"
+  )
+  checkmate::assert_number(
+    control$chunk_rows,
+    lower = 1,
+    null.ok = TRUE,
+    .var.name = "control$chunk_rows"
+  )
+  checkmate::assert_number(
+    control$chunk_gb,
+    lower = 1e-6,
+    finite = TRUE,
+    .var.name = "control$chunk_gb"
+  )
   checkmate::assert_number(
     control$truncate_weights,
     lower = .Machine$double.eps,

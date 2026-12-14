@@ -19,6 +19,14 @@
 #' * `relative_change(rho)`: the exposure is `rho` times its value without
 #'   intervention.
 #'
+#' With `fixed`, other processes are scaled by known factors at the same
+#' time, such as `fixed = scale_intensity(stop_treatment = 0)` for sustained
+#' treatment: the exposure is calibrated, and the target estimated, under
+#' `fixed` together with the scaling `alpha` of the exposure process. For
+#' `absolute_change()` and `relative_change()` the exposure without
+#' intervention on its own process (the reference) is also estimated under
+#' `fixed`. The factors in `fixed` are known, so they add no uncertainty.
+#'
 #' @param ... Named factors, one per process to intervene on, such as
 #'   `illness = 0.5`. Each is a non-negative number, or a one-sided formula
 #'   giving a time-varying factor, such as
@@ -36,6 +44,10 @@
 #'   `absolute_change()` and `relative_change()`. Defaults to the `a` given
 #'   to [tmle_estimate()]. A different value calibrates across arms, e.g.
 #'   the risk of the exposure under treatment to that under placebo.
+#' @param fixed Optional `scale_intensity()` of other processes, applied
+#'   with known factors together with the calibrated scaling of the exposure
+#'   process, and also in the reference (see Details). It must not include
+#'   the exposure process.
 #' @param theta Number between 0 and 1. The exposure to attain.
 #' @param delta Number. The change in the exposure.
 #' @param rho Non-negative number. The factor on the exposure.
@@ -72,6 +84,10 @@
 #' calibrate(risk(illness), level(0.1))
 #' calibrate(risk(illness), absolute_change(-0.05))
 #' calibrate(risk(illness), relative_change(0.8))
+#'
+#' # The same, with death halved at the same time (a known factor):
+#' calibrate(risk(illness), relative_change(0.8),
+#'           fixed = scale_intensity(death = 0.5))
 #'
 #' # Use them in tmle_estimate():
 #' fit <- fit_initial(
@@ -133,7 +149,7 @@ scale_intensity <- function(...) {
 
 #' @rdname interventions
 #' @export
-calibrate <- function(exposure, toward, reference_a = NULL) {
+calibrate <- function(exposure, toward, reference_a = NULL, fixed = NULL) {
   if (!inherits(exposure, "tmle_target")) {
     stop("`exposure` must be given by risk() or years_lost().")
   }
@@ -152,12 +168,25 @@ calibrate <- function(exposure, toward, reference_a = NULL) {
       "`reference_a` is only used by absolute_change() and relative_change()."
     )
   }
+  if (!is.null(fixed)) {
+    if (!inherits(fixed, "tmle_intervention") || fixed$type != "scale_intensity") {
+      stop("`fixed` must be given by scale_intensity().")
+    }
+    if (exposure$processes %in% names(fixed$alpha)) {
+      stop(
+        "`fixed` must not scale the exposure process ",
+        exposure$processes,
+        ", whose factor is calibrated."
+      )
+    }
+  }
   structure(
     list(
       type = "calibrate",
       exposure = exposure,
       toward = toward,
-      reference_a = reference_a
+      reference_a = reference_a,
+      fixed = fixed
     ),
     class = "tmle_intervention"
   )
@@ -214,6 +243,9 @@ format.tmle_intervention <- function(x, ...) {
   if (!is.null(x$reference_a)) {
     args <- c(args, paste("reference_a =", x$reference_a))
   }
+  if (!is.null(x$fixed)) {
+    args <- c(args, paste("fixed =", format(x$fixed)))
+  }
   paste0("calibrate(", paste(args, collapse = ", "), ")")
 }
 
@@ -242,7 +274,7 @@ print.calibration_rule <- function(x, ...) {
   processes <- if (intervention$type == "scale_intensity") {
     names(intervention$alpha)
   } else {
-    intervention$exposure$processes
+    c(intervention$exposure$processes, names(intervention$fixed$alpha))
   }
   unknown <- setdiff(processes, initial_fit$process_names)
   if (length(unknown) > 0) {
@@ -258,4 +290,15 @@ print.calibration_rule <- function(x, ...) {
     .assert_a(intervention$reference_a, initial_fit, "reference_a")
   }
   invisible(intervention)
+}
+
+# The scale_intensity() of process `name` by the number `alpha` together
+# with the known factors of `fixed` (a scale_intensity() of other processes,
+# or NULL).
+.scale_with_fixed <- function(name, alpha, fixed = NULL) {
+  factors <- c(
+    if (is.null(fixed)) list() else fixed$alpha,
+    stats::setNames(list(alpha), name)
+  )
+  do.call(scale_intensity, factors)
 }

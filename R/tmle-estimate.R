@@ -31,6 +31,20 @@
 #'     `1 / block_size`.
 #'   * `target_by_state` (`FALSE`): if `TRUE`, use state-specific clever
 #'     covariates in the targeting step.
+#'   * `chunk_gb` (`1`): without parallel workers, the backward recursion
+#'     runs over blocks of whole individuals, one after the other, so that
+#'     its working memory does not grow with the sample size: blocks of
+#'     about as many rows of the long data as keep its working matrices
+#'     (rows x states) at about this many GB in all. The estimates do not
+#'     depend on it.
+#'   * `chunk_rows` (`NULL`): the block size in rows instead, if given;
+#'     `Inf` runs all rows at once.
+#'   * `derivative` (`"finite_difference"`): how [intervention_curve()] and
+#'     [calibrate()] estimate the derivative of a risk in the factor alpha:
+#'     `"finite_difference"` (two more fits at alpha +- h), `"analytic"`
+#'     (from the fit itself, by a second backward recursion), or `"both"`
+#'     (finite differences used, the analytic ones also reported in the
+#'     checks, to compare). Test version.
 #'   * `conv_const` (`1`): positive number. The TMLE iterations stop when the
 #'     absolute mean of the efficient influence curve falls below
 #'     `conv_const * se / log(n)`.
@@ -211,7 +225,8 @@ tmle_estimate <- function(
   intervention,
   a,
   control,
-  verbose
+  verbose,
+  derivative = NULL
 ) {
   alpha <- if (is.null(intervention)) list() else intervention$alpha
 
@@ -433,9 +448,19 @@ tmle_estimate <- function(
   # variables of state s, not at the observed ones, since the Q recursion
   # moves through all states.
   state.cols <- setdiff(names(states), "state")
+  # A factor per process that the recursion multiplies the hazards by where
+  # it reads them (.q_clever_columns()): a constant intervention factor and
+  # the targeting steps change it instead of the matrices, which are then
+  # never copied. A factor given as a formula, which can differ by state and
+  # row, is still applied to the matrix.
+  hazard.scale <- stats::setNames(rep(1, length(hazards)), names(hazards))
   for (name.kk in names(alpha)) {
     h <- hazards[[name.kk]]
     if (is.null(h)) {
+      next
+    }
+    if (!inherits(alpha[[name.kk]], "formula") && length(alpha[[name.kk]]) == 1) {
+      hazard.scale[[name.kk]] <- hazard.scale[[name.kk]] * as.numeric(alpha[[name.kk]])
       next
     }
     data.kk <- as.list(tmp.long)
@@ -447,6 +472,74 @@ tmle_estimate <- function(
         h[, state.kk]
     }
     hazards[[name.kk]] <- h
+  }
+
+  # As .as_probabilities_by_state() after each targeting step: a process
+  # whose hazard (with its factor) is above 1 in some state is materialized
+  # with its factor and transformed with 1 - exp(-x) in those states, as
+  # before; without values above 1 nothing is done. The largest value in
+  # each state (column) is computed only when it can matter: the matrices
+  # of fit_initial() are at most 1, so a process with factor at most 1 that
+  # has not been rewritten here (`modified`) is skipped.
+  col.max <- stats::setNames(vector("list", length(hazards)), names(hazards))
+  modified <- stats::setNames(rep(FALSE, length(hazards)), names(hazards))
+  column_max <- .column_max
+  for (name.kk in intersect(names(alpha), names(hazards))) {
+    # rewritten above unless the factor is a single number
+    modified[[name.kk]] <- inherits(alpha[[name.kk]], "formula") || length(alpha[[name.kk]]) != 1
+  }
+  max.rows <- if (is.null(control$chunk_rows)) {
+    max(1, floor(control$chunk_gb * 1024^3 / (8 * max(1, S) * 4)))
+  } else {
+    control$chunk_rows
+  }
+  apply_cap <- function() {
+    for (name in names(hazards)) {
+      sc <- hazard.scale[[name]]
+      if (sc <= 1 && !modified[[name]]) {
+        next
+      }
+      if (is.null(col.max[[name]])) {
+        col.max[[name]] <<- column_max(hazards[[name]])
+      }
+      if (!any(col.max[[name]] * sc > 1)) {
+        next
+      }
+      h <- hazards[[name]] * sc
+      hazard.scale[[name]] <<- 1
+      h <- .as_probabilities_by_state(stats::setNames(list(h), name), FALSE, verbose)[[name]]
+      hazards[[name]] <<- h
+      modified[[name]] <<- TRUE
+      col.max[[name]] <<- column_max(h)
+    }
+    invisible(NULL)
+  }
+
+  # The analytic derivative in the factor of process `derivative` (see
+  # .q_clever_columns()): its factor alpha must be a single number (1 if it
+  # is not intervened on). The hazard of z without alpha is its hazards
+  # times hazard.scale / alpha, or, for alpha = 0, times the product of its
+  # targeting steps fluct.z.
+  if (!is.null(derivative)) {
+    if (target_by_state) {
+      stop("The analytic derivative is not available with target_by_state.", call. = FALSE)
+    }
+    if (is.null(hazards[[derivative]])) {
+      stop("The analytic derivative needs the hazards of ", derivative, ".", call. = FALSE)
+    }
+    alpha.z <- if (derivative %in% names(alpha)) alpha[[derivative]] else 1
+    if (inherits(alpha.z, "formula") || length(alpha.z) != 1) {
+      stop(
+        "The analytic derivative needs a single number as the factor of ",
+        derivative,
+        ".",
+        call. = FALSE
+      )
+    }
+    alpha.z <- as.numeric(alpha.z)
+    fluct.z <- 1
+    deriv.init <- NA_real_
+    deriv.final <- NA_real_
   }
 
   #--------------------------------
@@ -519,22 +612,8 @@ tmle_estimate <- function(
       message("TMLE iteration ", iter)
     }
 
-    # One chunk of consecutive ids per worker, with only the columns and
-    # hazards the recursion reads.
     inputs <- tmp.long[, .q_clever_inputs(tmp.long), with = FALSE]
-    id.chunks <- .chunks(unique(inputs[["id"]]), .n_workers())
-    chunks <- lapply(id.chunks, function(ids) {
-      rows <- which(inputs[["id"]] %in% ids)
-      list(
-        dt = inputs[rows],
-        hazards = lapply(hazards, function(h) h[rows, , drop = FALSE])
-      )
-    })
-    rm(inputs)
-
-    q.cols <- .parallel_lapply(
-      chunks,
-      .q_clever_chunk,
+    q.args <- list(
       space = space,
       process_types = process.types,
       parameter = target.name,
@@ -542,9 +621,45 @@ tmle_estimate <- function(
       get_years_lost = years_lost,
       years_lost_block_size = block_size,
       years_lost_tau = initial_fit$tau,
-      clever_by_state = target_by_state
+      clever_by_state = target_by_state,
+      hazard_scale = hazard.scale
     )
-    rm(chunks)
+    if (!is.null(derivative)) {
+      q.args$derivative_of <- derivative
+      q.args$derivative_scale <- if (alpha.z > 0) {
+        hazard.scale[[derivative]] / alpha.z
+      } else {
+        fluct.z
+      }
+    }
+    if (.n_workers() <= 1) {
+      # Without workers: blocks of whole ids of about max.rows rows (from
+      # control$chunk_rows, or else from control$chunk_gb: about four rows x
+      # states matrices of doubles live in the recursion of a block),
+      # one after the other, reading the hazard matrices by row (no copies),
+      # so that the recursion's working matrices scale with the block.
+      q.cols <- lapply(.row_blocks(inputs[["id"]], max.rows), function(rows) {
+        do.call(.q_clever_columns, c(
+          list(dt = if (length(rows) == nrow(inputs)) inputs else inputs[rows],
+               hazards = hazards, hazard_rows = rows),
+          q.args
+        ))
+      })
+    } else {
+      # One chunk of consecutive ids per worker, with only the columns and
+      # hazards the recursion reads.
+      id.chunks <- .chunks(unique(inputs[["id"]]), .n_workers())
+      chunks <- lapply(id.chunks, function(ids) {
+        rows <- which(inputs[["id"]] %in% ids)
+        list(
+          dt = inputs[rows],
+          hazards = lapply(hazards, function(h) h[rows, , drop = FALSE])
+        )
+      })
+      q.cols <- do.call(.parallel_lapply, c(list(chunks, .q_clever_chunk), q.args))
+      rm(chunks)
+    }
+    rm(inputs)
     for (name in setdiff(names(q.cols[[1]]), "by_state")) {
       set(
         tmp.long,
@@ -565,6 +680,12 @@ tmle_estimate <- function(
 
     #-- current estimator for target parameter:
     target.est <- mean(tmp.long[, Q[1], by = "id"][[2]])
+    if (!is.null(derivative)) {
+      deriv.final <- mean(tmp.long[, dQ[1], by = "id"][[2]])
+      if (iter == 1) {
+        deriv.init <- deriv.final
+      }
+    }
 
     if (iter == 1) {
       g.est <- target.est
@@ -630,11 +751,21 @@ tmle_estimate <- function(
           (col) := get(col) *
             exp(eps.jj * get(paste0(clever.Q.label, name.jj)))
         ]
-        hazards[[name.jj]] <- hazards[[name.jj]] *
-          exp(eps.jj * clever.by.state[[name.jj]])
+        if (!is.null(hazards[[name.jj]])) {
+          hazards[[name.jj]] <- hazards[[name.jj]] * hazard.scale[[name.jj]] *
+            exp(eps.jj * clever.by.state[[name.jj]])
+          hazard.scale[[name.jj]] <- 1
+          modified[[name.jj]] <- TRUE
+          col.max[name.jj] <- list(NULL)
+        }
       } else {
         tmp.long[, (col) := get(col) * exp(eps.jj)]
-        hazards[[name.jj]] <- hazards[[name.jj]] * exp(eps.jj)
+        if (!is.null(hazards[[name.jj]])) {
+          hazard.scale[[name.jj]] <- hazard.scale[[name.jj]] * exp(eps.jj)
+        }
+        if (!is.null(derivative) && name.jj == derivative) {
+          fluct.z <- fluct.z * exp(eps.jj)
+        }
       }
     }
 
@@ -649,7 +780,7 @@ tmle_estimate <- function(
         value = .as_probabilities(tmp.long[[name.P]], name.P, FALSE, verbose)
       )
     }
-    hazards <- .as_probabilities_by_state(hazards, FALSE, verbose)
+    apply_cap()
   }
 
   if (!one_step && !converged) {
@@ -679,7 +810,12 @@ tmle_estimate <- function(
       converged = stats::setNames(converged, target.name),
       weights = weights,
       n_truncated = n.truncated
-    )
+    ),
+    # d estimate / d alpha of the plug-in at the initial and at the final
+    # (targeted) hazards, with `derivative`
+    derivative = if (!is.null(derivative)) {
+      c(initial = deriv.init, final = deriv.final)
+    }
   )
 }
 
@@ -782,6 +918,24 @@ tmle_estimate <- function(
 # A scale_intensity() of process `name` by the number `alpha`.
 .scale_one <- function(name, alpha) {
   do.call(scale_intensity, stats::setNames(list(alpha), name))
+}
+
+# The rows 1..length(id) in blocks of whole ids (the rows of an id are
+# consecutive) of about `max_rows` rows each: an id goes to the block of
+# its first row, so a block can exceed max_rows by the rows of its last id.
+# One block with all rows if max_rows is at least their number.
+.row_blocks <- function(id, max_rows) {
+  n <- length(id)
+  if (n == 0L) {
+    return(list())
+  }
+  if (!is.finite(max_rows) || n <= max_rows) {
+    return(list(seq_len(n)))
+  }
+  first <- which(c(TRUE, id[-1L] != id[-n]))
+  block <- (first - 1L) %/% max_rows
+  block <- rep(block, diff(c(first, n + 1L)))
+  unname(split(seq_len(n), block))
 }
 
 .assert_initial_fit <- function(initial_fit) {

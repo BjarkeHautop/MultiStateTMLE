@@ -38,6 +38,20 @@ the estimated risk; the computation time is roughly proportional to
 \code{1 / block_size}.
 \item \code{target_by_state} (\code{FALSE}): if \code{TRUE}, use state-specific clever
 covariates in the targeting step.
+\item \code{chunk_gb} (\code{1}): without parallel workers, the backward recursion
+runs over blocks of whole individuals, one after the other, so that
+its working memory does not grow with the sample size: blocks of
+about as many rows of the long data as keep its working matrices
+(rows x states) at about this many GB in all. The estimates do not
+depend on it.
+\item \code{chunk_rows} (\code{NULL}): the block size in rows instead, if given;
+\code{Inf} runs all rows at once.
+\item \code{derivative} (\code{"finite_difference"}): how \code{intervention_curve()}
+and \code{calibrate()} estimate the derivative of a risk in the factor
+\code{alpha}: \code{"finite_difference"} (two more fits at \code{alpha +- h}),
+\code{"analytic"} (from the fit itself, by a second backward recursion), or
+\code{"both"} (finite differences used, the analytic ones also reported in
+the checks, to compare). Test version.
 \item \code{conv_const} (\code{1}): positive number. The TMLE iterations stop when the
 absolute mean of the efficient influence curve falls below
 \code{conv_const * se / log(n)}.

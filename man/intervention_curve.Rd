@@ -11,7 +11,8 @@ intervention_curve(
   alpha = seq(0, 5, length.out = 10),
   a = NULL,
   control = list(),
-  verbose = FALSE
+  verbose = FALSE,
+  fixed = NULL
 )
 }
 \arguments{
@@ -56,6 +57,11 @@ censoring and treatment weights. With a \code{treatment_model}, needs \code{a}.
 }}
 
 \item{verbose}{Logical. If \code{TRUE}, print progress.}
+
+\item{fixed}{Optional \code{\link[=scale_intensity]{scale_intensity()}} of other processes, applied with
+known factors at every alpha, such as \code{scale_intensity(stop_treatment = 0)}
+for the curve under sustained treatment. It must not include the
+exposure process.}
 }
 \value{
 An object of class \code{intervention_curve}, a list with elements:

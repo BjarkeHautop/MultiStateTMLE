@@ -14,6 +14,10 @@
 #' @param exposure The exposure: [risk()] or [years_lost()] of the single
 #'   process whose intensity is scaled.
 #' @param alpha Non-negative numeric vector. The scalings to evaluate.
+#' @param fixed Optional [scale_intensity()] of other processes, applied with
+#'   known factors at every alpha, such as `scale_intensity(stop_treatment = 0)`
+#'   for the curve under sustained treatment. It must not include the
+#'   exposure process.
 #'
 #' @return An object of class `intervention_curve`, a list with elements:
 #'   * `estimate`: a `data.table` with one row per value of `alpha` and
@@ -83,13 +87,27 @@ intervention_curve <- function(
   alpha = seq(0, 5, length.out = 10),
   a = NULL,
   control = list(),
-  verbose = FALSE
+  verbose = FALSE,
+  fixed = NULL
 ) {
   .assert_initial_fit(initial_fit)
   .assert_target(target, initial_fit)
   .assert_target(exposure, initial_fit, "exposure")
   if (length(exposure$processes) != 1) {
     stop("`exposure` must be of a single process.")
+  }
+  if (!is.null(fixed)) {
+    if (!inherits(fixed, "tmle_intervention") || fixed$type != "scale_intensity") {
+      stop("`fixed` must be given by scale_intensity().")
+    }
+    if (exposure$processes %in% names(fixed$alpha)) {
+      stop(
+        "`fixed` must not scale the exposure process ",
+        exposure$processes,
+        ", which the curve scales by alpha."
+      )
+    }
+    .assert_intervention(fixed, initial_fit)
   }
   checkmate::assert_numeric(
     alpha,
@@ -107,30 +125,43 @@ intervention_curve <- function(
   z_name <- exposure$processes
   alpha_grid <- alpha
 
-  fit_at <- function(alpha, parameter) {
+  # control$derivative: "finite_difference" (two more fits at alpha +- h
+  # per derivative), "analytic" (from the fit itself, see
+  # .q_clever_columns()), or "both" (finite differences in the influence
+  # curve, the analytic ones in the checks, to compare).
+  use.fd <- control$derivative %in% c("finite_difference", "both")
+  use.an <- control$derivative %in% c("analytic", "both")
+  fit_at <- function(alpha, parameter, derivative = NULL) {
     .tmle_fixed(
       initial_fit,
       parameter$processes[1],
       parameter,
-      .scale_one(z_name, alpha),
+      .scale_with_fixed(z_name, alpha, fixed),
       a,
       control,
-      verbose
+      verbose,
+      derivative = derivative
     )
+  }
+  derivative_of <- function(fit, alpha, parameter, h) {
+    an <- if (use.an) fit$derivative[["final"]] else NA_real_
+    fd <- if (use.fd) {
+      estimate_derivative(fit_at, alpha = alpha, h = h, parameter = parameter)
+    } else {
+      NA_real_
+    }
+    list(value = if (control$derivative == "analytic") an else fd, analytic = an)
   }
 
   alpha.out <- lapply(alpha_grid, function(alpha) {
     if (alpha > 0) {
-      exposure.est <- fit_at(alpha = alpha, parameter = exposure)
+      exposure.est <- fit_at(alpha = alpha, parameter = exposure,
+                             derivative = if (use.an) z_name)
 
       h <- 0.3 * n^(-1 / 6) * sqrt(mean(.eic(exposure.est)^2))
 
-      est.deriv.exposure <- estimate_derivative(
-        fit_at,
-        alpha = alpha,
-        h = h,
-        parameter = exposure
-      )
+      d.exposure <- derivative_of(exposure.est, alpha, exposure, h)
+      est.deriv.exposure <- d.exposure$value
 
       alpha.eic <- (1 / est.deriv.exposure) * (0 - .eic(exposure.est))
     } else {
@@ -140,22 +171,21 @@ intervention_curve <- function(
       )
       alpha.eic <- 0
       est.deriv.exposure <- Inf
+      d.exposure <- list(value = Inf, analytic = Inf)
     }
 
     out.target <- lapply(target$processes, function(process) {
       parameter <- target
       parameter$processes <- process
-      target.est <- fit_at(alpha = alpha, parameter = parameter)
+      target.est <- fit_at(alpha = alpha, parameter = parameter,
+                           derivative = if (use.an && alpha > 0) z_name)
 
       if (alpha > 0) {
-        est.deriv.target <- estimate_derivative(
-          fit_at,
-          alpha = alpha,
-          h = h,
-          parameter = parameter
-        )
+        d.target <- derivative_of(target.est, alpha, parameter, h)
+        est.deriv.target <- d.target$value
         eic <- .eic(target.est) + est.deriv.target * alpha.eic
       } else {
+        d.target <- list(value = Inf, analytic = Inf)
         est.deriv.target <- Inf
         eic <- .eic(target.est)
       }
@@ -163,6 +193,7 @@ intervention_curve <- function(
       list(
         target.est = target.est,
         est.deriv.target = est.deriv.target,
+        est.deriv.target.analytic = d.target$analytic,
         eic = eic
       )
     })
@@ -190,6 +221,10 @@ intervention_curve <- function(
       derivative_exposure = est.deriv.exposure,
       derivative_target = per_target(function(x) x$est.deriv.target)
     )
+    if (control$derivative == "both") {
+      checks[, derivative_exposure_analytic := d.exposure$analytic]
+      checks[, derivative_target_analytic := per_target(function(x) x$est.deriv.target.analytic)]
+    }
 
     eic <- list(
       exposure_eic = .eic(exposure.est),

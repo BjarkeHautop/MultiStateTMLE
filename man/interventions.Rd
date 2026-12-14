@@ -11,7 +11,7 @@
 \usage{
 scale_intensity(...)
 
-calibrate(exposure, toward, reference_a = NULL)
+calibrate(exposure, toward, reference_a = NULL, fixed = NULL)
 
 level(theta)
 
@@ -40,6 +40,11 @@ which the exposure without intervention is estimated, for
 \code{absolute_change()} and \code{relative_change()}. Defaults to the \code{a} given
 to \code{\link[=tmle_estimate]{tmle_estimate()}}. A different value calibrates across arms, e.g.
 the risk of the exposure under treatment to that under placebo.}
+
+\item{fixed}{Optional \code{scale_intensity()} of other processes, applied
+with known factors together with the calibrated scaling of the exposure
+process, and also in the reference (see Details). It must not include
+the exposure process.}
 
 \item{theta}{Number between 0 and 1. The exposure to attain.}
 
@@ -74,6 +79,14 @@ without intervention.
 \item \code{relative_change(rho)}: the exposure is \code{rho} times its value without
 intervention.
 }
+
+With \code{fixed}, other processes are scaled by known factors at the same
+time, such as \code{fixed = scale_intensity(stop_treatment = 0)} for sustained
+treatment: the exposure is calibrated, and the target estimated, under
+\code{fixed} together with the scaling \code{alpha} of the exposure process. For
+\code{absolute_change()} and \code{relative_change()} the exposure without
+intervention on its own process (the reference) is also estimated under
+\code{fixed}. The factors in \code{fixed} are known, so they add no uncertainty.
 }
 \examples{
 # Fixed intensity scalings. Halve the intensity of illness, remove illness
@@ -103,6 +116,10 @@ scale_intensity(illness = 0.5, death = 0.8)
 calibrate(risk(illness), level(0.1))
 calibrate(risk(illness), absolute_change(-0.05))
 calibrate(risk(illness), relative_change(0.8))
+
+# The same, with death halved at the same time (a known factor):
+calibrate(risk(illness), relative_change(0.8),
+          fixed = scale_intensity(death = 0.5))
 
 # Use them in tmle_estimate():
 fit <- fit_initial(
