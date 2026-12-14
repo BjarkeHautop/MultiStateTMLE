@@ -22,7 +22,7 @@ test_that("tmle_estimate() returns the estimate and diagnostics", {
   expect_length(est$eic$death, length(unique(illness_death$id)))
   expect_named(
     est$checks,
-    c("iter", "eic_solved_at", "converged", "weights", "n_truncated")
+    c("iter", "eic_solved_at", "converged", "weights", "n_truncated", "ess")
   )
   expect_true(est$checks$converged)
   weights <- est$checks$weights

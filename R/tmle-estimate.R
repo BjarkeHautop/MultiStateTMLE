@@ -92,8 +92,17 @@
 #'       intervention and reduced weights.
 #'     * `n_truncated`: the number of individuals whose initial intervention
 #'       weight was truncated (0 if `control$truncate_weights = Inf`).
+#'     * `ess`: the effective sample size of the intervention, from each
+#'       individual's intervention weight \eqn{W} at the end of their
+#'       follow-up (the likelihood ratio of the intervened to the observed
+#'       processes up to then, after truncation): `n`, the number of
+#'       individuals (in arm `a` when `a` is given), `fraction`, the
+#'       effective sample fraction \eqn{(\bar W)^2 / \overline{W^2}}
+#'       (1 without an intervention; `fraction * n` is the effective sample
+#'       size), and `mean_weight`, \eqn{\bar W}, which should be close to 1.
 #'
-#'     `weights` and `n_truncated` are those of the first target process.
+#'     `weights`, `n_truncated` and `ess` are those of the first target
+#'     process.
 #'
 #'   Without a calibrated intervention it also has `initial_estimate`, the
 #'   initial plug-in estimates before targeting, named by target process.
@@ -440,6 +449,7 @@ tmle_estimate <- function(
     )
   )
   colnames(weights) <- c("q50", "q90", "q99", "q100")
+  ess <- .effective_sample(tmp.long, a)
 
   #--------------------------------
   #-- counterfactual hazards of the intervened processes:
@@ -809,7 +819,8 @@ tmle_estimate <- function(
       eic_solved_at = stats::setNames(abs(mean(eic)), target.name),
       converged = stats::setNames(converged, target.name),
       weights = weights,
-      n_truncated = n.truncated
+      n_truncated = n.truncated,
+      ess = ess
     ),
     # d estimate / d alpha of the plug-in at the initial and at the final
     # (targeted) hazards, with `derivative`
@@ -913,6 +924,22 @@ tmle_estimate <- function(
   }
   set(tmp.long, j = "clever.weight.alpha", value = weight)
   invisible(tmp.long)
+}
+
+# Effective sample size of the intervention: each individual's intervention
+# weight at the end of their follow-up, the clever.weight.alpha of their last
+# row up to final.time (rows are in time order within id), restricted to
+# arm `a` when it is given. Returns n, the effective sample fraction
+# mean(W)^2 / mean(W^2) and mean(W).
+.effective_sample <- function(tmp.long, a) {
+  keep <- tmp.long[["time"]] <= tmp.long[["final.time"]]
+  id <- tmp.long[["id"]][keep]
+  last <- c(id[-1L] != id[-length(id)], TRUE)
+  w <- tmp.long[["clever.weight.alpha"]][keep][last]
+  if (length(a) > 0) {
+    w <- w[tmp.long[["A0.obs"]][keep][last] == a]
+  }
+  c(n = length(w), fraction = mean(w)^2 / mean(w^2), mean_weight = mean(w))
 }
 
 # A scale_intensity() of process `name` by the number `alpha`.
