@@ -83,6 +83,7 @@
 .hal_control_defaults <- list(
   # basis
   cut_time = 20,
+  events_per_time_knot = 10,
   cut_one_way = 15,
   knots = list(),
   two_way = "time",

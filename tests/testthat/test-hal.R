@@ -184,7 +184,10 @@ test_that("HAL settings can be given per process", {
     fixture.data(150),
     models = hal.models(),
     tau = 1,
-    hal_control = list(seed = 1, v_folds = 5, illness = list(cut_time = 2))
+    hal_control = list(
+      seed = 1, v_folds = 5, events_per_time_knot = NULL,
+      illness = list(cut_time = 2)
+    )
   )
   expect_lte(length(fit$hal_fits$illness$knots$time), 2)
   expect_gt(length(fit$hal_fits$death$knots$time), 2)
@@ -536,4 +539,18 @@ test_that("presets with other max_count: counts are tracked for the largest", {
   if (fit2$hal_fits$death$variant == "high") {
     expect_true(all(fit2$hal_fits$death$knots$relapse %in% 1:10))
   }
+})
+
+test_that("rare processes get at most one time knot per events_per_time_knot events", {
+  skip_if_not_installed("glmnet")
+  data <- fixture.data(150)
+  deaths <- sum(data$event == "death" & data$time <= 1)
+  fit <- fit_initial(data, models = hal.models(), tau = 1,
+                     hal_control = list(seed = 1, v_folds = 5, events_per_time_knot = 25))
+  expect_lte(length(fit$hal_fits$death$knots$time), max(1, floor(deaths / 25)))
+  # NULL: cut_time knots, whatever the number of events.
+  fit <- fit_initial(data, models = hal.models(), tau = 1,
+                     hal_control = list(seed = 1, v_folds = 5, events_per_time_knot = NULL,
+                                        cut_time = 6))
+  expect_gt(length(fit$hal_fits$death$knots$time), max(1, floor(deaths / 25)))
 })

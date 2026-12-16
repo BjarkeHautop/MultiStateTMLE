@@ -388,7 +388,14 @@
   knots[["time"]] <- if (!is.null(user[["time"]])) {
     sort(unique(user[["time"]]))
   } else {
-    .hal_knots_of(d$time[events], settings$cut_time)
+    # At most one time knot per events_per_time_knot events of the process,
+    # so that the unpenalized time steps of a rare process do not follow
+    # the noise of a few events (as use.times of the old fit.hal()).
+    n.time <- settings$cut_time
+    if (!is.null(settings$events_per_time_knot)) {
+      n.time <- min(n.time, max(1, floor(sum(events) / settings$events_per_time_knot)))
+    }
+    .hal_knots_of(d$time[events], n.time)
   }
   # Covariates: their values over individuals (the first at-risk row of
   # each), or all values at risk if they are few. Counts of processes:

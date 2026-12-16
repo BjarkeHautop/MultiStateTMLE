@@ -148,6 +148,11 @@
 #' unless `drop` allows otherwise. This is experimental. `hal_control` settings, with defaults in parentheses:
 #' * `cut_time` (20): number of time knots, quantiles of the event times of
 #'   the process.
+#' * `events_per_time_knot` (10): at most one time knot per this many
+#'   events of the process (a process with 87 events gets 8 time knots), so
+#'   that the unpenalized time steps of rare processes are not fitted to
+#'   noise; `NULL` for `cut_time` knots regardless of the events. Not used
+#'   with fixed `knots$time`.
 #' * `cut_one_way` (15): number of knots of each covariate, quantiles of its
 #'   values over individuals, or all its values but the smallest if there
 #'   are at most `cut_one_way + 1`.
