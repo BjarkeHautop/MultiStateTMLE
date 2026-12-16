@@ -8,7 +8,7 @@
 #' @importFrom parallel detectCores
 #' @importFrom stats as.formula binomial coef confint formula glm lm median
 #'   model.matrix predict quantile sd setNames
-#' @importFrom survival basehaz coxph coxph.control
+#' @importFrom survival basehaz coxph coxph.control Surv
 #' @importFrom utils combn
 ## usethis namespace: end
 NULL

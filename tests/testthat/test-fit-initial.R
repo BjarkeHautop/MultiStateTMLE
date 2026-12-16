@@ -300,32 +300,6 @@ test_that("fit_initial() reports fit diagnostics as messages when verbose = TRUE
   expect_silent(suppressMessages(fixture.fit(20, verbose = TRUE)))
 })
 
-test_that("fit_initial()'s HAL setup identifies the process for its own delta", {
-  # Regression test for a `name_hal` indexing bug that used to select every
-  # process name instead of just the HAL one and error before reaching the
-  # HAL fit itself.
-  m <- illness.death.models
-  m[[1]] <- hazard_model(illness ~ biomarker, limit = 1, fit = "hal")
-  assign("fit.hal", function(...) stop("reached fit.hal"), envir = globalenv())
-  withr::defer(rm("fit.hal", envir = globalenv()))
-
-  expect_error(
-    fit_initial(fixture.data(30), models = m, tau = 1),
-    "reached fit.hal"
-  )
-})
-
-test_that("fit_initial() errors early when HAL is not available", {
-  m <- illness.death.models
-  m[[1]] <- hazard_model(illness ~ biomarker, limit = 1, fit = "hal")
-
-  expect_error(
-    fit_initial(fixture.data(30), models = m, tau = 1),
-    "requires a fit.hal() function",
-    fixed = TRUE
-  )
-})
-
 test_that("fit_initial() validates its control settings", {
   m <- illness.death.models
 

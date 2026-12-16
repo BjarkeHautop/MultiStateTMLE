@@ -286,6 +286,7 @@ print.calibration_rule <- function(x, ...) {
       "."
     )
   }
+  .assert_not_dropped(processes, initial_fit, "The intervention")
   if (intervention$type == "calibrate") {
     .assert_a(intervention$reference_a, initial_fit, "reference_a")
   }

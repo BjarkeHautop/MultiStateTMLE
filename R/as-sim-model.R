@@ -47,6 +47,16 @@ as_sim_model <- function(fit, data) {
     stop("as_sim_model() requires the simevent package.")
   }
 
+  if (length(fit$hal_fits) > 0) {
+    stop(
+      "as_sim_model() needs Cox fits, but these processes are fitted ",
+      "with fit = \"hal\": ",
+      paste(names(fit$hal_fits), collapse = ", "),
+      ".",
+      call. = FALSE
+    )
+  }
+
   processes <- fit$processes
   custom <- processes$name[vapply(
     fit$models[processes$name],

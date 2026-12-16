@@ -1,1454 +1,946 @@
-# Experimental HAL fits for fit_initial(). This code is untested: the HAL
-# fits need a fit.hal() function on the search path, which MultiStateTMLE does
-# not provide. It is kept apart from the Cox code path in fit-initial.R.
+# Highly adaptive lasso (HAL) hazard models for fit_initial().
 #
-# NOTE: this code predates the current storage of the state space
-# (fit_initial()'s `state_space`: the states, and the state after each jump
-# as `jumps`), and still expects the old one: a table with a row per state
-# and value of each jump time column `time.<name>`, and links `s.<process>`.
-# It is not called after .hal_fit(): fit_initial() stops there with an error
-# for fit = "hal", until this code is ported to the current storage.
+# A process with fit = "hal" gets a piecewise constant intensity
+#
+#   lambda(t | x) = exp(b0 + sum_j b_j phi_j(t, x)),
+#
+# where the phi_j are zero-order spline (indicator) basis functions:
+# I(tstart >= s) for time knots s, I(x_v >= k) for each covariate v and its
+# knots k, and optionally products of two of them. It is fitted by
+# lasso-penalized Poisson regression (glmnet) on the expanded data
+# `tmp_long`: each row (tstart, time] of an individual at risk contributes
+# its event indicator and its time at risk time - tstart. This is the HAL of
+# the earlier MultiStateTMLE (fit.hal(), cv.fun() and lebesgue.loss.fun()),
+# rewritten for the current fit_initial():
+#
+# * Rows are collapsed to the distinct basis patterns, which is exact for a
+#   Poisson likelihood: a pattern is the knot interval of each variable,
+#   found with findInterval(), so no hashing of design rows is needed.
+# * The penalty is chosen by cross-validation over individuals, with the
+#   Poisson log-likelihood loss on the held-out individuals' rows, as
+#   cv.fun() and lebesgue.loss.fun(). Folds run one after the other.
+# * The fit is stored as knots and coefficients (a "hal_fit"), and its
+#   log-intensity is computed for any data, such as each state of the state
+#   space, with cumulative sums of coefficients: no design matrix is built
+#   for prediction.
+#
+# The hazard increment of a row is then exp(lp) * (time - tstart): the
+# "baseline hazard" column dhazard.<process> of a HAL process holds the
+# widths of the time grid, so the rest of fit_initial() treats HAL and Cox
+# fits alike (dhazard * exp(lp)).
 
-# The jump time variables of HAL fits, named "T.<process>.<k>", as
-# .jump_specs() (without `fun`).
-.jump_specs_from_names <- function(T.vars) {
-  specs <- lapply(T.vars, function(T.var) {
-    list(
-      processes = .jump_owner(T.var),
-      k = .jump_number(T.var, 3),
-      time.col = sub("^T\\.", "time.", T.var)
+# The settings of the HAL fit of process `name`: the defaults, modified by
+# hal_control, and by hal_control[[name]] if given.
+.hal_settings <- function(hal_control, name) {
+  per.process <- hal_control[[name]]
+  common <- hal_control[setdiff(names(hal_control), .hal_process_entries(hal_control))]
+  out <- utils::modifyList(.hal_control_defaults, common)
+  if (!is.null(per.process)) {
+    out <- utils::modifyList(out, per.process)
+  }
+  out
+}
+
+# The entries of hal_control that are settings for one process (lists named
+# by a process), as opposed to common settings.
+.hal_process_entries <- function(hal_control) {
+  setdiff(names(hal_control), names(.hal_control_defaults))
+}
+
+# Check hal_control: common settings must be known, and entries named by a
+# process must be lists of known settings.
+.check_hal_control <- function(hal_control, hal.processes) {
+  checkmate::assert_list(hal_control, names = "unique")
+  extra <- .hal_process_entries(hal_control)
+  unknown <- setdiff(extra, hal.processes)
+  if (length(unknown) > 0) {
+    stop(
+      "hal_control has entries that are neither settings nor processes ",
+      "fitted with fit = \"hal\": ",
+      paste(unknown, collapse = ", "),
+      ".",
+      call. = FALSE
     )
+  }
+  if (!is.null(hal_control$library)) {
+    checkmate::assert_list(
+      hal_control$library,
+      types = "list",
+      min.len = 1,
+      .var.name = "hal_control$library"
+    )
+    for (variant in hal_control$library) {
+      checkmate::assert_subset(
+        names(variant),
+        setdiff(names(.hal_control_defaults), c("library", "v_folds",
+          "event_dependent_cv", "reduce_seed_dependence", "seed")),
+        .var.name = "names of a hal_control$library variant"
+      )
+    }
+  }
+  for (name in extra) {
+    checkmate::assert_list(
+      hal_control[[name]],
+      names = "unique",
+      .var.name = paste0("hal_control$", name)
+    )
+    checkmate::assert_subset(
+      names(hal_control[[name]]),
+      setdiff(names(.hal_control_defaults), "library"),
+      .var.name = paste0("names(hal_control$", name, ")")
+    )
+  }
+  invisible(TRUE)
+}
+
+# The covariates of a HAL hazard model: its terms, which must be plain
+# variable names (the basis functions are built from each variable).
+.hal_variables <- function(model, name, T.names) {
+  labels <- attr(stats::terms(model), "term.labels")
+  plain <- vapply(
+    labels,
+    function(label) is.name(str2lang(label)),
+    logical(1)
+  )
+  if (!all(plain)) {
+    stop(
+      "The HAL model of ", name, " can only use plain covariate names, as ",
+      "its basis functions are built from each variable; it has: ",
+      paste(labels[!plain], collapse = ", "),
+      ". Use the variable itself: a process for its count (basis ",
+      "I(count >= k)), or event_time(<process>) for the time of its event ",
+      "(basis I(time of the event >= knot)).",
+      call. = FALSE
+    )
+  }
+  if (any(labels %in% c("time", "tstart"))) {
+    stop(
+      "The HAL model of ", name, " can't use ",
+      paste(intersect(labels, c("time", "tstart")), collapse = ", "),
+      "; time enters through the time knots.",
+      call. = FALSE
+    )
+  }
+  unname(labels)
+}
+
+# event_time() terms of HAL models. A term that is an event_time() call
+# itself, as event_time(illness), becomes findInterval(event_time(illness),
+# knots): the knot interval of the time of the event, with cut_tk knots at
+# quantiles of its observed times up to tau. It is then a jump time variable
+# with values 0, 1, ..., as any event_time() term (see R/event-time.R), and
+# HAL's indicators I(T >= k) of it are I(time of the event >= kth knot).
+# After the fit, the state space only keeps the intervals of the knots that
+# HAL selects (.hal_reduce_jump_times()). `data` has columns id, time and
+# delta (the codes `codes` of the processes). Returns list(models, wrapped):
+# the models with their HAL formulas changed, and for each changed term
+# list(processes, k, knots).
+.hal_wrap_event_times <- function(models, hal_control, data, codes, tau) {
+  wrapped <- list()
+  for (name in names(models)) {
+    model <- models[[name]]
+    if (!identical(model$fit, "hal")) {
+      next
+    }
+    settings <- .hal_settings(hal_control, name)
+    env <- environment(model$formula)
+    wrap <- function(expr) {
+      if (!is.call(expr)) {
+        return(expr)
+      }
+      if (as.character(expr[[1]])[1] %in% c("+", "(")) {
+        for (i in seq_along(expr)[-1]) {
+          expr[[i]] <- wrap(expr[[i]])
+        }
+        return(expr)
+      }
+      if (!identical(expr[[1]], as.name("event_time"))) {
+        return(expr)
+      }
+      jump <- .parse_event_time(
+        expr,
+        names(models),
+        env,
+        paste0("The term ", .deparse_one_line(expr), " in the model of ", name)
+      )
+      d <- data[data$delta %in% codes[jump$processes], c("id", "time")]
+      d <- d[order(d$id, d$time), ]
+      nth <- stats::ave(d$time, d$id, FUN = seq_along)
+      times <- d$time[nth %in% jump$k & d$time <= tau & d$time > 0]
+      knots <- .hal_knots_of(times, settings$cut_tk)
+      wrapped[[length(wrapped) + 1]] <<- list(
+        processes = jump$processes,
+        k = jump$k,
+        knots = knots
+      )
+      call("findInterval", expr, knots)
+    }
+    models[[name]]$formula[[3]] <- wrap(model$formula[[3]])
+  }
+  list(models = models, wrapped = wrapped)
+}
+
+# Mark the jump time variables of `specs` that come from
+# .hal_wrap_event_times() (`wrapped`), by adding their knots as `hal_knots`.
+.hal_mark_jump_specs <- function(specs, wrapped, times) {
+  for (T.var in names(specs)) {
+    spec <- specs[[T.var]]
+    for (w in wrapped) {
+      if (!identical(spec$processes, w$processes) || !spec$k %in% w$k) {
+        next
+      }
+      check <- sort(unique(c(0, w$knots, times)))
+      if (identical(
+        as.numeric(spec$fun(check)),
+        as.numeric(findInterval(check, w$knots))
+      )) {
+        specs[[T.var]]$hal_knots <- w$knots
+        break
+      }
+    }
+  }
+  specs
+}
+
+# For each variable of the HAL fits `fits` (list of list(fit)), the knots
+# (values) of its basis functions with a non-zero coefficient in any fit,
+# as main term or in a product.
+.hal_selected_knots <- function(fits) {
+  out <- list()
+  for (entry in fits) {
+    fit <- entry$fit
+    cols <- fit$columns
+    used <- which(fit$beta != 0)
+    for (i in used) {
+      for (side in 1:2) {
+        v <- cols[[paste0("var", side)]][i]
+        if (is.na(v)) {
+          next
+        }
+        k <- fit$knots[[v]][cols[[paste0("k", side)]][i]]
+        out[[v]] <- sort(unique(c(out[[v]], k)))
+      }
+    }
+  }
+  out
+}
+
+# Coarsen the jump time variables of HAL event_time() terms to the knots
+# HAL selected: values 0, 1, ..., m (the knot interval) are mapped to the
+# largest selected knot position at or below them (0 below all), so the
+# state space has one value per selected interval and the HAL predictions
+# do not change. Only variables that no Cox model uses (`fixed`). Returns
+# list(specs, tmp.long).
+.hal_reduce_jump_times <- function(specs, tmp.long, selected, fixed) {
+  for (T.var in names(specs)) {
+    spec <- specs[[T.var]]
+    if (is.null(spec$hal_knots) || T.var %in% fixed) {
+      next
+    }
+    sel <- selected[[T.var]]
+    if (is.null(sel)) {
+      sel <- numeric()
+    }
+    coarse <- .hal_coarsener(sel)
+    specs[[T.var]]$fun <- .hal_compose(coarse, spec$fun)
+    set(tmp.long, j = T.var, value = coarse(tmp.long[[T.var]]))
+  }
+  list(specs = specs, tmp.long = tmp.long)
+}
+
+# The function mapping a knot position to the largest of `sel` at or below
+# it (0 below all).
+.hal_coarsener <- function(sel) {
+  force(sel)
+  function(x) c(0, sel)[findInterval(x, sel) + 1L]
+}
+
+# f(g(time)).
+.hal_compose <- function(f, g) {
+  force(f)
+  force(g)
+  function(time) f(g(time))
+}
+
+# The count caps of the processes after the HAL fits: at least `fixed` (what
+# the Cox models, at-risk conditions and jump times need), the largest count
+# k of a selected basis function I(N >= k) of the HAL fits, and 1 (unless
+# the process can't happen, `upper` 0), so that whether a process has
+# happened stays known, e.g. for its risk as a target of tmle_estimate().
+.hal_reduce_counts <- function(fixed, hal.count.processes, selected, upper) {
+  caps <- fixed
+  for (p in hal.count.processes) {
+    caps[[p]] <- as.integer(max(
+      fixed[[p]],
+      selected[[p]],
+      min(1, upper[[p]])
+    ))
+  }
+  caps
+}
+
+# A covariate as numeric, for the basis functions.
+.hal_numeric <- function(x, var, name) {
+  if (is.logical(x)) {
+    return(as.numeric(x))
+  }
+  if (!is.numeric(x)) {
+    stop(
+      "The HAL model of ", name, " needs numeric covariates, but ", var,
+      " is ", class(x)[1], "; code it as numeric (0/1 columns for the levels ",
+      "of a factor).",
+      call. = FALSE
+    )
+  }
+  as.numeric(x)
+}
+
+# The knots of a covariate from its values `x`: all values but the smallest
+# if there are at most n_knots + 1 of them (such as 0/1 or a capped count),
+# else n_knots quantiles (type 1, so observed values) strictly above the
+# smallest value.
+.hal_knots_of <- function(x, n_knots) {
+  x <- x[is.finite(x)]
+  u <- sort(unique(x))
+  if (length(u) <= 1 || n_knots < 1) {
+    return(numeric())
+  }
+  if (length(u) <= n_knots + 1) {
+    return(u[-1])
+  }
+  probs <- seq(0, 1, length.out = n_knots + 2)[-c(1, n_knots + 2)]
+  k <- unique(stats::quantile(x, probs = probs, type = 1, names = FALSE))
+  sort(k[k > u[1]])
+}
+
+# `knots` thinned to at most `n` evenly spread ones, by position.
+.hal_thin <- function(knots, n) {
+  if (length(knots) <= n) {
+    return(seq_along(knots))
+  }
+  unique(round(seq(1, length(knots), length.out = n)))
+}
+
+# The basis of the HAL fit of one process: its knots (named list with
+# "time" first), and its columns, as a data.table with one row per basis
+# function: `var1`, `k1` (the knot's position among var1's knots), and for
+# products `var2`, `k2` (NA for main terms).
+.hal_basis <- function(d, vars, events, settings, name) {
+  knots <- list()
+  user <- settings$knots
+  # Time: quantiles of the event times of the process.
+  knots[["time"]] <- if (!is.null(user[["time"]])) {
+    sort(unique(user[["time"]]))
+  } else {
+    .hal_knots_of(d$time[events], settings$cut_time)
+  }
+  # Covariates: their values over individuals (the first at-risk row of
+  # each), or all values at risk if they are few. Counts of processes:
+  # 1, ..., max_count (up to the largest count at risk), I(N >= k).
+  first <- !duplicated(d$id)
+  for (v in vars) {
+    knots[[v]] <- if (!is.null(user[[v]])) {
+      sort(unique(user[[v]]))
+    } else if (v %in% settings$.count_names) {
+      seq_len(min(settings$max_count, max(c(0, d[[v]]))))
+    } else {
+      x <- d[[v]]
+      if (length(unique(x)) <= settings$cut_one_way + 1) {
+        .hal_knots_of(x, settings$cut_one_way)
+      } else if (length(unique(x[first])) < length(unique(x))) {
+        # A variable that changes over time (such as a jump time): its
+        # values over all rows at risk.
+        .hal_knots_of(x, settings$cut_one_way)
+      } else {
+        .hal_knots_of(x[first], settings$cut_one_way)
+      }
+    }
+  }
+  knots <- knots[lengths(knots) > 0]
+
+  main <- data.table(
+    var1 = as.character(rep(names(knots), lengths(knots))),
+    k1 = as.integer(unlist(lapply(knots, seq_along), use.names = FALSE)),
+    var2 = NA_character_,
+    k2 = NA_integer_
+  )
+  if (length(knots) == 0) {
+    main <- main[0]
+  }
+
+  pairs <- .hal_pairs(settings$two_way, names(knots), name)
+  # The knots of a variable in products: evenly spread ones, among those
+  # selected in the first fit with screening (screen_two_way).
+  product.knots <- function(v) {
+    candidates <- seq_along(knots[[v]])
+    if (!is.null(settings$.screen)) {
+      candidates <- intersect(candidates, settings$.screen[[v]])
+    }
+    candidates[.hal_thin(candidates, settings$cut_two_way)]
+  }
+  two <- rbindlist(lapply(pairs, function(pair) {
+    k1 <- product.knots(pair[1])
+    k2 <- product.knots(pair[2])
+    if (length(k1) == 0 || length(k2) == 0) {
+      return(NULL)
+    }
+    grid <- CJ(k1 = k1, k2 = k2)
+    data.table(var1 = pair[1], k1 = grid$k1, var2 = pair[2], k2 = grid$k2)
+  }))
+  list(knots = knots, columns = rbind(main, two))
+}
+
+# The pairs of variables of the two-way products: `two_way` is NULL, "all"
+# (all pairs of the variables with knots, time included), or a list of
+# pairs of names. Pairs with a variable the model does not have are
+# dropped with a message.
+.hal_pairs <- function(two_way, vars, name) {
+  if (is.null(two_way) || length(two_way) == 0) {
+    return(list())
+  }
+  if (identical(two_way, "all")) {
+    if (length(vars) < 2) {
+      return(list())
+    }
+    return(utils::combn(vars, 2, simplify = FALSE))
+  }
+  if (identical(two_way, "time")) {
+    return(lapply(setdiff(vars, "time"), function(v) c("time", v))[
+      "time" %in% vars
+    ])
+  }
+  checkmate::assert_list(two_way, types = "character")
+  ok <- vapply(
+    two_way,
+    function(pair) length(pair) == 2 && all(pair %in% vars) && pair[1] != pair[2],
+    logical(1)
+  )
+  if (any(!ok)) {
+    message(
+      "HAL model of ", name, ": two_way pairs not used (a variable without ",
+      "knots in this model): ",
+      paste(vapply(two_way[!ok], paste, character(1), collapse = ":"), collapse = ", ")
+    )
+  }
+  unique(lapply(two_way[ok], function(pair) pair))
+}
+
+# The knot interval of each basis variable in each row of `data`: the
+# number of its knots at or below the value, as integer columns named by
+# the variables. Time is read from `tstart`.
+.hal_intervals <- function(knots, data) {
+  out <- lapply(names(knots), function(v) {
+    x <- if (v == "time") data[["tstart"]] else as.numeric(data[[v]])
+    findInterval(x, knots[[v]])
   })
-  stats::setNames(specs, T.vars)
+  stats::setNames(out, names(knots))
 }
 
-# The jump number of a jump time variable such as "T.z.2", read from
-# dot-separated part `position`; 1 if it has none.
-.jump_number <- function(name, position) {
-  value <- suppressWarnings(
-    as.numeric(strsplit(name, ".", fixed = TRUE)[[1]][position])
+# The design matrix of the basis `columns` for patterns `pat`, a list of
+# knot intervals as from .hal_intervals(): a sparse matrix with a row per
+# pattern and a column per basis function.
+.hal_design <- function(columns, pat) {
+  n <- length(pat[[1]])
+  rows <- lapply(seq_len(nrow(columns)), function(j) {
+    on <- pat[[columns$var1[j]]] >= columns$k1[j]
+    if (!is.na(columns$var2[j])) {
+      on <- on & pat[[columns$var2[j]]] >= columns$k2[j]
+    }
+    which(on)
+  })
+  Matrix::sparseMatrix(
+    i = unlist(rows, use.names = FALSE),
+    j = rep(seq_len(nrow(columns)), lengths(rows)),
+    x = 1,
+    dims = c(n, nrow(columns))
   )
-  if (is.na(value)) 1 else value
 }
 
-# The process owning each jump time variable "T.<process>[.<k>]".
-.jump_owner <- function(T.vars) {
-  vapply(
-    strsplit(as.character(T.vars), ".", fixed = TRUE),
-    `[`,
-    character(1),
-    2
+# Column names for the basis, as "biomarker>=0.31" and
+# "time>=0.5:treatment>=1".
+.hal_column_names <- function(columns, knots) {
+  # "v>=knot" for each pair of a variable `v[i]` and knot position `k[i]`.
+  one <- function(v, k) {
+    value <- vapply(
+      seq_along(v),
+      function(i) knots[[v[i]]][k[i]],
+      numeric(1)
+    )
+    paste0(v, ">=", signif(value, 4))
+  }
+  main <- one(columns$var1, columns$k1)
+  two <- !is.na(columns$var2)
+  main[two] <- paste0(main[two], ":", one(columns$var2[two], columns$k2[two]))
+  main
+}
+
+# The penalty factor of each basis function: 0 (unpenalized) for the main
+# terms of the treatment (unless penalize_treatment) and of `npenalize_vars`,
+# and for a share 1 - penalize_time of the time main terms, evenly spread.
+.hal_penalty <- function(columns, settings, A0.name) {
+  pf <- rep(1, nrow(columns))
+  main <- is.na(columns$var2)
+  if (length(A0.name) > 0 && !isTRUE(settings$penalize_treatment)) {
+    pf[main & columns$var1 %in% A0.name] <- 0
+  }
+  if (length(settings$npenalize_vars) > 0) {
+    pf[main & columns$var1 %in% settings$npenalize_vars] <- 0
+  }
+  share <- settings$penalize_time
+  time <- which(main & columns$var1 == "time")
+  if (share < 1 && length(time) > 0) {
+    n.free <- round(length(time) * (1 - share))
+    if (n.free > 0) {
+      free <- time[unique(round(seq(1, length(time), length.out = n.free)))]
+      pf[free] <- 0
+    }
+  }
+  pf
+}
+
+# Fold of each individual in `ids` (V folds); stratified by `strata` (one
+# value per individual) if given, as cv.fun(event.dependent.cv = TRUE).
+.hal_folds <- function(ids, V, strata = NULL) {
+  n <- length(ids)
+  V <- min(V, n)
+  fold <- integer(n)
+  if (is.null(strata)) {
+    fold <- sample(rep_len(seq_len(V), n))
+  } else {
+    order <- order(strata, stats::runif(n))
+    fold[order] <- rep_len(sample(seq_len(V)), n)
+  }
+  stats::setNames(fold, ids)
+}
+
+# glmnet Poisson fit with fallbacks, as fit.hal(): more iterations, then
+# a small penalty on the unpenalized terms. Returns list(fit, fallback),
+# fallback 0 if none was needed, NULL fit if all failed.
+.hal_glmnet <- function(X, D, RT, penalty, lambda, settings) {
+  try.fit <- function(pf, maxit) {
+    fit <- tryCatch(
+      suppressWarnings(glmnet::glmnet(
+        x = X,
+        y = D,
+        offset = log(RT),
+        family = "poisson",
+        penalty.factor = pf,
+        lambda = lambda,
+        standardize = settings$standardize,
+        maxit = maxit
+      )),
+      error = function(e) NULL
+    )
+    if (is.null(fit) || all(!is.finite(fit$lambda))) NULL else fit
+  }
+  attempts <- list(
+    list(pf = penalty, maxit = settings$maxit),
+    list(pf = penalty, maxit = 10 * settings$maxit),
+    list(pf = pmax(penalty, 1e-3), maxit = settings$maxit),
+    list(pf = pmax(penalty, 1e-2), maxit = settings$maxit)
   )
+  for (i in seq_along(attempts)) {
+    fit <- try.fit(attempts[[i]]$pf, attempts[[i]]$maxit)
+    if (!is.null(fit)) {
+      return(list(fit = fit, fallback = i - 1L))
+    }
+  }
+  list(fit = NULL, fallback = NA_integer_)
 }
 
-# Fit the HAL models of the processes with fit = "hal" on the expanded data
-# `tmp.long`, returning the updated `tmp.long`, the fits and the state
-# variables with non-zero HAL coefficients.
-.hal_fit <- function(
+# Poisson log-likelihood loss -sum(D * lp - exp(lp) * RT) for each column
+# of lp (one per lambda).
+.hal_loss <- function(lp, D, RT) {
+  -colSums(D * lp - exp(lp) * RT)
+}
+
+# Fit one HAL variant (settings) of process `name` on its at-risk rows `d`
+# (columns id, time, tstart, event, rt and the covariates), with the folds
+# `folds` (one list of fold vectors per repetition). Returns a "hal_fit".
+.hal_fit_one <- function(d, vars, settings, A0.name, folds, name, verbose) {
+  # Greedy screening of products, as in the HAL slides of van der Laan: a
+  # first fit with main terms only; products are then formed only from the
+  # knots it selected.
+  if (isTRUE(settings$screen_two_way) && !is.null(settings$two_way)) {
+    first <- .hal_fit_one(
+      d,
+      vars,
+      utils::modifyList(settings, list(two_way = NULL, screen_two_way = FALSE)),
+      A0.name,
+      folds,
+      name,
+      verbose = FALSE
+    )
+    used <- first$beta != 0
+    settings$.screen <- lapply(stats::setNames(nm = names(first$knots)), function(v) {
+      first$columns$k1[used & first$columns$var1 == v & is.na(first$columns$var2)]
+    })
+    settings$screen_two_way <- FALSE
+  }
+  basis <- .hal_basis(d, vars, d$event, settings, name)
+  knots <- basis$knots
+  columns <- basis$columns
+
+  # Collapse to (individual, pattern) and to patterns.
+  pat.vars <- names(knots)
+  iv <- data.table(id = d$id, D = as.numeric(d$event), RT = d$rt)
+  if (length(pat.vars) > 0) {
+    iv[, (pat.vars) := .hal_intervals(knots, d)]
+  }
+  by.id <- iv[, list(D = sum(D), RT = sum(RT)), by = c("id", pat.vars)]
+  if (length(pat.vars) > 0) {
+    patterns <- unique(by.id[, pat.vars, with = FALSE])
+    patterns[, pat := .I]
+    by.id[patterns, pat := i.pat, on = pat.vars]
+  } else {
+    patterns <- data.table(pat = 1L)
+    by.id[, pat := 1L]
+  }
+  n.events <- sum(by.id$D)
+  if (n.events == 0) {
+    stop("The HAL model of ", name, " has no events to fit.", call. = FALSE)
+  }
+
+  # Memory guard: the design matrix has at most patterns x columns entries
+  # (12 bytes each in a sparse matrix), and each fold holds a copy of part
+  # of it.
+  design.gb <- nrow(patterns) * nrow(columns) * 12 * 2 / 1024^3
+  if (design.gb > settings$max_gb) {
+    stop(
+      "The HAL design of ", name, " would need about ", signif(design.gb, 2),
+      " GB (", nrow(patterns), " patterns x ", nrow(columns), " basis ",
+      "functions), more than hal_control$max_gb = ", settings$max_gb,
+      ". Use fewer knots (cut_time, cut_one_way, cut_two_way), fewer ",
+      "products (two_way, screen_two_way = TRUE), or raise max_gb.",
+      call. = FALSE
+    )
+  }
+  X <- if (length(pat.vars) > 0) {
+    .hal_design(columns, as.list(patterns[, pat.vars, with = FALSE]))
+  } else {
+    Matrix::Matrix(0, nrow(patterns), 0, sparse = TRUE)
+  }
+  # Support: drop basis functions that are 1 (or 0) in fewer than a share
+  # `support` of the (individual, pattern) rows, as fit.hal().
+  if (nrow(columns) > 0 && settings$support > 0) {
+    w <- tabulate(by.id$pat, nbins = nrow(patterns))
+    share <- as.numeric(Matrix::crossprod(X, w)) / sum(w)
+    keep <- share >= settings$support & share <= 1 - settings$support
+    columns <- columns[which(keep)]
+    X <- X[, keep, drop = FALSE]
+  }
+  penalty <- .hal_penalty(columns, settings, A0.name)
+
+  # glmnet needs at least two columns, and at least one penalized one (it
+  # rescales the penalty factors to sum to the number of columns): pad with
+  # an empty penalized column, whose coefficient stays 0.
+  pad <- ncol(X) == 1 || (ncol(X) > 0 && all(penalty == 0))
+  if (pad) {
+    X <- cbind(X, Matrix::Matrix(0, nrow(X), 1, sparse = TRUE))
+    penalty <- c(penalty, 1)
+  }
+
+  # The patterns of the rows `rows` of by.id, with their events and time
+  # at risk.
+  collapse <- function(rows) {
+    by.id[rows, list(D = sum(D), RT = sum(RT)), by = "pat"][RT > 0]
+  }
+
+  if (ncol(X) == 0) {
+    # No basis functions: a constant intensity.
+    rate <- n.events / sum(by.id$RT)
+    out <- list(
+      name = name,
+      vars = vars,
+      knots = knots,
+      columns = columns,
+      intercept = log(rate),
+      beta = numeric(),
+      lambda = NA_real_,
+      lambda_cv = NA_real_,
+      cv = data.table(lambda = numeric(), cv_loss = numeric()),
+      cv_loss = NA_real_,
+      fallback = 0L,
+      n_patterns = nrow(patterns),
+      n_events = n.events,
+      settings = settings
+    )
+    return(structure(out, class = "hal_fit"))
+  }
+
+  all <- collapse(seq_len(nrow(by.id)))
+  lambda <- settings$lambda
+  if (!is.null(lambda)) {
+    lambda <- sort(unique(lambda), decreasing = TRUE)
+  }
+  full <- .hal_glmnet(
+    X[all$pat, , drop = FALSE],
+    all$D,
+    all$RT,
+    penalty,
+    lambda,
+    settings
+  )
+  if (is.null(full$fit)) {
+    stop("glmnet failed for the HAL model of ", name, ".", call. = FALSE)
+  }
+  lambda <- full$fit$lambda
+
+  # Cross-validation over individuals, unless a single lambda is given.
+  if (length(lambda) == 1) {
+    cv <- data.table(lambda = lambda, cv_loss = NA_real_)
+    pick <- 1L
+  } else {
+    ids <- unique(by.id$id)
+    losses <- lapply(folds, function(fold) {
+      loss <- numeric(length(lambda))
+      for (v in sort(unique(fold))) {
+        test <- by.id$id %in% ids[fold == v]
+        train <- collapse(which(!test))
+        fit.v <- .hal_glmnet(
+          X[train$pat, , drop = FALSE],
+          train$D,
+          train$RT,
+          penalty,
+          lambda,
+          settings
+        )
+        if (is.null(fit.v$fit)) {
+          loss <- loss + 1e6
+          next
+        }
+        test.rows <- by.id[which(test & by.id$RT > 0)]
+        if (nrow(test.rows) == 0) {
+          next
+        }
+        lp <- as.matrix(stats::predict(
+          fit.v$fit,
+          newx = X[test.rows$pat, , drop = FALSE],
+          newoffset = rep(0, nrow(test.rows)),
+          type = "link"
+        ))
+        l <- .hal_loss(lp, test.rows$D, test.rows$RT) / sum(fold == v)
+        # glmnet may stop the path early: missing lambdas lose.
+        if (length(l) < length(lambda)) {
+          l <- c(l, rep(Inf, length(lambda) - length(l)))
+        }
+        loss <- loss + l
+      }
+      loss
+    })
+    cv.loss <- rowMeans(do.call(cbind, losses))
+    cv <- data.table(lambda = lambda, cv_loss = cv.loss)
+    pick <- which.min(cv.loss)
+  }
+
+  beta.all <- as.matrix(stats::coef(full$fit))
+  beta <- beta.all[-1, pick]
+  if (pad) {
+    beta <- beta[-length(beta)]
+  }
+  names(beta) <- .hal_column_names(columns, knots)
+  if (verbose) {
+    message(
+      "HAL model of ", name, ": ", nrow(columns), " basis functions on ",
+      nrow(patterns), " patterns, lambda = ", signif(lambda[pick], 3),
+      " (", sum(beta != 0), " non-zero)",
+      if (full$fallback > 0) paste0(", glmnet fallback ", full$fallback)
+    )
+  }
+  out <- list(
+    name = name,
+    vars = vars,
+    knots = knots,
+    columns = columns,
+    intercept = beta.all[1, pick],
+    beta = beta,
+    lambda = lambda,
+    lambda_cv = lambda[pick],
+    cv = cv,
+    # The CV loss of this variant, for the choice between variants; a
+    # glmnet fallback counts against it, as in fit.hal().
+    cv_loss = cv$cv_loss[pick] + if (full$fallback > 1) 1e4 else 0,
+    fallback = full$fallback,
+    n_patterns = nrow(patterns),
+    n_events = n.events,
+    settings = settings
+  )
+  structure(out, class = "hal_fit")
+}
+
+# The log-intensity of a HAL fit in each row of `newdata`, from cumulative
+# sums of its coefficients over each variable's knots (and over each pair's
+# knot grid for products).
+.hal_lp <- function(fit, newdata) {
+  n <- nrow(newdata)
+  lp <- rep(fit$intercept, n)
+  if (length(fit$beta) == 0) {
+    return(lp)
+  }
+  iv <- .hal_intervals(fit$knots, newdata)
+  cols <- fit$columns
+  main <- is.na(cols$var2)
+  for (v in unique(cols$var1[main])) {
+    sel <- main & cols$var1 == v
+    b <- numeric(length(fit$knots[[v]]))
+    b[cols$k1[sel]] <- fit$beta[sel]
+    lp <- lp + c(0, cumsum(b))[iv[[v]] + 1L]
+  }
+  if (any(!main)) {
+    pairs <- unique(cols[!main, c("var1", "var2")])
+    for (p in seq_len(nrow(pairs))) {
+      v1 <- pairs$var1[p]
+      v2 <- pairs$var2[p]
+      sel <- !main & cols$var1 == v1 & cols$var2 == v2
+      B <- matrix(0, length(fit$knots[[v1]]) + 1, length(fit$knots[[v2]]) + 1)
+      B[cbind(cols$k1[sel] + 1L, cols$k2[sel] + 1L)] <- fit$beta[sel]
+      # C[a, b] = sum of B[1:a, 1:b]
+      lower <- 1 * outer(seq_len(nrow(B)), seq_len(nrow(B)), ">=")
+      upper <- 1 * outer(seq_len(ncol(B)), seq_len(ncol(B)), "<=")
+      C <- lower %*% B %*% upper
+      lp <- lp + C[cbind(iv[[v1]] + 1L, iv[[v2]] + 1L)]
+    }
+  }
+  lp
+}
+
+# The state variables (of `state.vars`) that a HAL fit's predictions depend
+# on: those with a non-zero coefficient.
+.hal_state_vars <- function(fit, state.vars) {
+  used <- fit$beta != 0
+  vars <- unique(c(fit$columns$var1[used], fit$columns$var2[used]))
+  intersect(state.vars, vars[!is.na(vars)])
+}
+
+# Fit the HAL model of each process with fit = "hal" on the expanded data
+# `tmp.long` (the grid rows up to tau, with counts, state variables and
+# tstart). A row is at risk if it is within the individual's follow-up
+# (time <= final.time) and the at-risk condition of the process holds. Its
+# event indicator is whether the row is the individual's observed event of
+# the process. Returns a list named by process of list(fit), as
+# .fit_cox_models() (without the hazard tables, see .hal_hazard_tables()).
+.fit_hal_models <- function(
   tmp.long,
   fit_types,
-  which.hal,
+  hal.names,
   at.risks,
   hal_control,
-  state.names,
-  varnames,
-  unique.times,
   A0.name,
-  n,
-  tau,
-  max_count,
-  cores,
+  T.names,
+  count.names,
   verbose
 ) {
-  process.names <- names(fit_types)
-  # Unpack the HAL settings into the names used by the HAL code below.
-  cut.time <- hal_control$cut_time
-  cut.one.way <- hal_control$cut_one_way
-  cut.Tk <- hal_control$cut_tk
-  cut.Tk.values <- hal_control$cut_tk_values
-  two.way <- hal_control$two_way
-  reduce.NK <- hal_control$reduce_nk
-  hal.sl <- hal_control$sl
-  if (is.null(hal.sl)) {
-    hal.sl <- list(c(
-      cut.one.way = cut.one.way,
-      cut.Tk = cut.Tk,
-      cut.Tk.values = cut.Tk.values,
-      two.way = two.way
-    ))
+  if (!requireNamespace("glmnet", quietly = TRUE)) {
+    stop("fit = \"hal\" requires the glmnet package.", call. = FALSE)
   }
-  screen.two.way <- hal_control$screen_two_way
-  lambda.cvs <- hal_control$lambda_cvs
-  event.dependent.cv <- hal_control$event_dependent_cv
-  npenalize.vars <- hal_control$npenalize_vars
-  V <- hal_control$v_folds
-  seed.hal <- hal_control$seed
-  reduce.seed.dependence <- hal_control$reduce_seed_dependence
-  penalize.time <- hal_control$penalize_time
-  verbose.hal <- hal_control$verbose
-  cv.glmnet <- FALSE
-  max.count <- max_count
-  use.cores <- cores
-
-  deltas.hal <- vapply(
-    fit_types[which.hal],
-    function(fit.type) fit.type[["delta"]],
-    numeric(1)
-  )
-
-  tmp.long[, idN := 1:.N, by = "id"]
-
-  N.vars <- state.names
-  T.vars <- grep("T.", varnames, value = TRUE)
-
-  for (N.var in N.vars[N.vars %in% process.names]) {
-    N.var.count <- tmp.long[, (get(N.var))[.N], by = "id"]
-    NK <- ceiling(quantile(N.var.count[[2]], probs = 1 - reduce.NK))
-    for (jnk in 1:NK) {
-      T.vars <- unique(c(T.vars, paste0("T.", N.var, ".", jnk)))
+  fits <- lapply(stats::setNames(nm = hal.names), function(name) {
+    settings <- .hal_settings(hal_control, name)
+    # The processes whose counts are covariates: basis I(N >= k).
+    settings$.count_names <- count.names
+    code <- fit_types[[name]][["delta"]]
+    vars <- .hal_variables(fit_types[[name]][["model"]], name, T.names)
+    rows.at.risk <- tmp.long$time <= tmp.long$final.time
+    if (name %in% names(at.risks)) {
+      rows.at.risk <- rows.at.risk & as.logical(at.risks[[name]](tmp.long))
     }
-  }
-
-  N.vars <- unique(c(N.vars, T.vars))
-
-  baseline.vars <- setdiff(varnames, N.vars)
-
-  ##T.vars2 <- unique(c(T.vars, unlist(lapply(hal.sl, function(hsl) hsl[grep("T.vars", names(hsl))]))))
-  ##T.vars2 <- T.vars2[T.vars2 != ""]
-
-  for (T.var in T.vars) {
-    time.value <- as.numeric(strsplit(T.var, "\\.")[[1]][3])
-    if (is.na(time.value)) {
-      time.value <- 1
-    }
-    time.var <- strsplit(T.var, "\\.")[[1]][2]
-    suppressWarnings(
-      tmp.long[,
-        (T.var) := min(time[
-          c(get(time.var)[-1], get(time.var)[.N]) == time.value
-        ]),
-        by = "id"
-      ]
-    )
-    tmp.long[tstart < get(T.var), (T.var) := 0]
-  }
-
-  tmp.long[,
-    (varnames) := lapply(.SD, function(x) {
-      if (is.character(x)) {
-        return(as.numeric(as.factor(x)))
-      } else if (!is.numeric(x)) {
-        return(as.numeric(x))
-      } else {
-        return(x)
-      }
-    }),
-    .SDcols = varnames
-  ]
-
-  grid.times <- unique.times[floor(seq(
-    1,
-    length(unique.times),
-    length = cut.time + 2
-  ))[-c(1, cut.time + 2)]]
-  #grid.times <- grid.times[grid.times != 0.00001]
-
-  tmp.long[,
-    grid.period := as.numeric(cut(
-      tstart,
-      unique(c(0, grid.times, Inf)),
-      include.lowest = TRUE,
-      right = FALSE
-    ))
-  ]
-  tmp.long[, grid.time := c(0, grid.times, Inf)[grid.period]]
-
-  by.vars <- c("id", "grid.period")
-  if (length(N.vars) > 0) {
-    by.vars <- c(by.vars, N.vars)
-  }
-
-  for (delta.value in deltas.hal) {
-    name.hal <- names(which.hal)[which.hal][deltas.hal == delta.value]
-    if (name.hal %in% names(at.risks)) {
-      tmp.long[,
-        (paste0("at.risk.", delta.value)) := at.risks[[name.hal]](tmp.long)
-      ]
-    } else {
-      tmp.long[, (paste0("at.risk.", delta.value)) := (time <= final.time)]
-    }
-
-    if (delta.value == 0) {
-      tmp.long[,
-        (paste0("ddd.", delta.value)) := sum(
-          get(paste0("at.risk.", delta.value)) &
-            time == final.time &
-            delta == delta.value
-        ),
-        by = by.vars
-      ]
-    } else {
-      tmp.long[,
-        (paste0("ddd.", delta.value)) := sum(
-          get(paste0("at.risk.", delta.value)) &
-            (time <= final.time) * (delta == delta.value)
-        ),
-        by = by.vars
-      ]
-    }
-
-    #tmp.long[, (paste0("risk.time.", delta.value)) := 0]
-    tmp.long[
-      time <= final.time & get(paste0("at.risk.", delta.value)),
-      (paste0("risk.time.", delta.value)) := sum(time - tstart),
-      by = by.vars
+    d <- tmp.long[
+      which(rows.at.risk),
+      c("id", "time", "tstart", "time.obs", "delta", vars),
+      with = FALSE
     ]
-  }
+    for (v in vars) {
+      set(d, j = v, value = .hal_numeric(d[[v]], v, name))
+    }
+    d[, event := time == time.obs & delta == code]
+    d[, rt := time - tstart]
+    d[, c("time.obs", "delta") := NULL]
 
-  tmp.long.reduced <- unique(tmp.long[time <= final.time], by = by.vars)
-
-  make.hal.formula <- function(
-    cut.one.way = cut.one.way,
-    cut.Tk = cut.Tk,
-    cut.Tk.values = cut.Tk.values,
-    two.way = two.way,
-    N.vars = N.vars,
-    T.vars = T.vars,
-    max.count = max.count
-  ) {
-    grid.baseline.vars <- lapply(baseline.vars, function(var) {
-      sort(unique(tmp.long[idN == 1, var, with = FALSE][floor(seq(
-        1,
-        n,
-        length = cut.one.way
-      ))])[[1]])
+    # The folds, the same for all variants.
+    ids <- unique(d$id)
+    strata <- if (isTRUE(settings$event_dependent_cv)) {
+      pmin(d[, list(n = sum(event)), by = "id"][match(ids, id), n], 3)
+    }
+    folds <- .hal_with_seed(settings$seed, {
+      lapply(
+        seq_len(max(1L, settings$reduce_seed_dependence)),
+        function(r) .hal_folds(ids, settings$v_folds, strata)
+      )
     })
-    names(grid.baseline.vars) <- baseline.vars
 
-    if (!all(T.vars == "")) {
-      if (length(cut.Tk.values) > 0 && length(cut.Tk.values[[1]]) > 0) {
-        grid.T.vars <- lapply(T.vars, function(T.var) {
-          cut.Tk.values
-        })
-      } else {
-        grid.T.vars <- lapply(T.vars, function(T.var) {
-          tmp.var <- strsplit(gsub("T.", "", T.var), "\\.")[[1]]
-          N.var <- tmp.var[1]
-          N.count <- tmp.var[2]
-          unique.T.var <- sort(unique(
-            tmp.long[time <= tau & get(N.var) >= N.count][[T.var]][
-              c(
-                0,
-                diff(tmp.long[time <= tau & get(N.var) >= N.count][[T.var]])
-              ) >
-                0
-            ]
-          ))
-          return(unique.T.var[floor(seq(
-            1,
-            length(unique.T.var),
-            length = min(cut.Tk, length(unique.T.var) / 3)
-          ))])
-        })
-      }
-      names(grid.T.vars) <- T.vars
-    } else {
-      T.vars <- NULL
+    library <- hal_control$library
+    if (is.null(library)) {
+      library <- list(default = list())
     }
-
-    if (all(N.vars == "")) {
-      N.vars <- NULL
-    }
-
-    N.vars <- unique(c(
-      setdiff(N.vars, grep("T.", N.vars, value = TRUE)),
-      T.vars
-    ))
-
-    hal.formula.main <- paste0(
-      "delta ~ -1 + ",
-      ifelse(length(A0.name) > 0, paste0(A0.name, " + "), ""),
-      paste0("(grid.time >=", grid.times, ")", collapse = "+"),
-      " + ",
-      paste0(
-        sapply(setdiff(baseline.vars, A0.name), function(var) {
-          paste0(
-            "(",
-            var,
-            ">=",
-            grid.baseline.vars[[var]],
-            ")",
-            collapse = "+"
-          )
-        }),
-        collapse = "+"
-      ),
-      ifelse(
-        length(setdiff(N.vars, T.vars)) > 0,
-        paste0(
-          " + ",
-          paste0(
-            sapply(setdiff(N.vars, T.vars), function(var) {
-              paste0("(", var, ">=", 1:max.count, ")", collapse = "+")
-            }),
-            collapse = "+"
-          )
-        ),
-        ""
-      ),
-      ifelse(
-        length(T.vars) > 0,
-        paste0(
-          " + ",
-          paste0(
-            sapply(T.vars, function(var) {
-              paste0("(", var, ">=", grid.T.vars[[var]], ")", collapse = "+")
-            }),
-            collapse = "+"
-          )
-        ),
-        ""
-      )
-    )
-
-    if (length(two.way) > 0 && length(two.way[[1]]) > 0) {
-      two.way.matrix <- do.call(
-        "rbind",
-        lapply(two.way, function(two.way.jj) {
-          two.way.inner <- unique(
-            do.call(
-              "rbind",
-              combn(
-                unlist(lapply(seq_along(two.way.jj[1:2]), function(ii) {
-                  two.way.var <- two.way.jj[ii]
-                  k1 <- as.numeric(two.way.jj[3])
-                  k2 <- ifelse(
-                    length(two.way.jj) >= 4,
-                    as.numeric(two.way.jj[4]),
-                    k1
-                  )
-                  kk <- if (ii == 1) k1 else k2
-                  if (two.way.var == "time") {
-                    return(paste0(
-                      "(grid.time >=",
-                      grid.times[seq(1, length(grid.times), length = kk)],
-                      ")"
-                    ))
-                  } else if (two.way.var %in% baseline.vars) {
-                    return(paste0(
-                      "(",
-                      two.way.var,
-                      ">=",
-                      grid.baseline.vars[[two.way.var]][seq(
-                        1,
-                        length(grid.baseline.vars[[two.way.var]]),
-                        length = min(
-                          length(grid.baseline.vars[[two.way.var]]),
-                          kk
-                        )
-                      )],
-                      ")"
-                    ))
-                  } else if (two.way.var %in% setdiff(N.vars, T.vars)) {
-                    return(paste0(
-                      "(",
-                      two.way.var,
-                      ">=",
-                      (1:max.count)[seq(1, max.count, length = kk)],
-                      ")"
-                    ))
-                  } else if (two.way.var %in% T.vars) {
-                    return(paste0(
-                      "(",
-                      two.way.var,
-                      ">=",
-                      grid.T.vars[[two.way.var]][seq(
-                        1,
-                        length(grid.T.vars[[two.way.var]]),
-                        length = min(length(grid.T.vars[[two.way.var]]), kk)
-                      )],
-                      ")"
-                    ))
-                  } else if (two.way.var == A0.name) {
-                    return(A0.name)
-                  }
-                })),
-                2,
-                simplify = FALSE
-              )
-            )
-          )
-          two.way.inner <-
-            two.way.inner[
-              sapply(
-                strsplit(
-                  as.character(two.way.inner[, 1]),
-                  ">=",
-                  fixed = TRUE
-                ),
-                function(twi) {
-                  gsub("\\(", "", twi[1])
-                }
-              ) !=
-                sapply(
-                  strsplit(
-                    as.character(two.way.inner[, 2]),
-                    ">=",
-                    fixed = TRUE
-                  ),
-                  function(twi) {
-                    gsub("\\(", "", twi[1])
-                  }
-                ),
-            ]
-          if (
-            startsWith(two.way.jj[1], "T.") &&
-              startsWith(two.way.jj[2], "T.")
-          ) {
-            two.way.inner <-
-              two.way.inner[
-                sapply(
-                  strsplit(
-                    as.character(two.way.inner[, 1]),
-                    ">=",
-                    fixed = TRUE
-                  ),
-                  function(twi) {
-                    as.numeric(gsub(")", "", twi[2]))
-                  }
-                ) <
-                  sapply(
-                    strsplit(
-                      as.character(two.way.inner[, 2]),
-                      ">=",
-                      fixed = TRUE
-                    ),
-                    function(twi) {
-                      as.numeric(gsub(")", "", twi[2]))
-                    }
-                  ),
-              ]
-          }
-          if (
-            two.way.jj[1] == "time" &&
-              startsWith(two.way.jj[2], "T.")
-          ) {
-            two.way.inner <-
-              two.way.inner[
-                sapply(
-                  strsplit(
-                    as.character(two.way.inner[, 1]),
-                    ">=",
-                    fixed = TRUE
-                  ),
-                  function(twi) {
-                    as.numeric(gsub(")", "", twi[2]))
-                  }
-                ) >
-                  sapply(
-                    strsplit(
-                      as.character(two.way.inner[, 2]),
-                      ">=",
-                      fixed = TRUE
-                    ),
-                    function(twi) {
-                      as.numeric(gsub(")", "", twi[2]))
-                    }
-                  ),
-              ]
-          }
-          if (
-            two.way.jj[2] == "time" &&
-              startsWith(two.way.jj[1], "T.")
-          ) {
-            two.way.inner <-
-              two.way.inner[
-                sapply(
-                  strsplit(
-                    as.character(two.way.inner[, 1]),
-                    ">=",
-                    fixed = TRUE
-                  ),
-                  function(twi) {
-                    as.numeric(gsub(")", "", twi[2]))
-                  }
-                ) <
-                  sapply(
-                    strsplit(
-                      as.character(two.way.inner[, 2]),
-                      ">=",
-                      fixed = TRUE
-                    ),
-                    function(twi) {
-                      as.numeric(gsub(")", "", twi[2]))
-                    }
-                  ),
-              ]
-          }
-          return(two.way.inner[
-            apply(two.way.inner, 1, function(two.way.inner.row) {
-              !((length(grep(two.way.jj[1], two.way.inner.row[1])) > 0 &
-                length(grep(two.way.jj[1], two.way.inner.row[2])) > 0) |
-                (length(grep(two.way.jj[2], two.way.inner.row[1])) > 0 &
-                  length(grep(two.way.jj[2], two.way.inner.row[2])) > 0))
-            }),
-          ])
-        })
-      )
-      hal.formula.main <- paste0(
-        hal.formula.main,
-        " + ",
-        paste0(two.way.matrix[, 1], ":", two.way.matrix[, 2], collapse = "+")
-      )
-    }
-    return(hal.formula.main)
-  }
-
-  make.hal <- function(hal.jj) {
-    if (
-      sum(
-        names(hal.jj) %in%
-          c(
-            "cut.one.way",
-            "max.count",
-            "T.vars",
-            "N.vars",
-            "cut.Tk",
-            "cut.Tk.values",
-            "two.way"
-          )
-      ) >
-        0
-    ) {
-      if (length(grep("max.count", hal.jj)) > 0) {
-        hal.jj["max.count"] <- min(hal.jj["max.count"], NK)
-      }
-      return(hal.jj)
-    }
-
-    if (sum(names(hal.jj) %in% c("components", "interactions")) == 0) {
-      split.hal.jj <- strsplit(hal.jj, "_")
-      if (length(split.hal.jj[[1]]) > 1) {
-        use.times <- gsub("time", "", split.hal.jj[[1]][2])
-      } else {
-        use.times <- NULL
-      }
-
-      hal.jj <- split.hal.jj[[1]][1]
-
-      if (hal.jj == "default") {
-        hal.jj <- list(
-          components = list(
-            baseline = list(complexity = "medium"),
-            history = list(complexity = "medium", time.mode = "auto")
-          ),
-          interactions = list(
-            time.with = c("history", A0.name),
-            history.with = c("history"),
-            baseline.with = c("baseline", A0.name)
-          )
-        )
-      } else if (hal.jj == "history.interactions") {
-        hal.jj <- list(
-          components = list(
-            baseline = list(complexity = "medium"),
-            history = list(complexity = "medium", time.mode = "auto")
-          ),
-          interactions = list(
-            time.with = c("history"),
-            history.with = c("history")
-          )
-        )
-      } else if (hal.jj == "dense") {
-        hal.jj <- list(
-          components = list(
-            baseline = list(complexity = "high"),
-            history = list(complexity = "high", time.mode = "auto")
-          ),
-          interactions = list(
-            time.with = c("history", A0.name),
-            baseline.with = c("baseline", A0.name)
-          )
-        )
-      } else if (hal.jj == "full2") {
-        hal.jj <- list(
-          components = list(
-            baseline = list(complexity = "high"),
-            history = list(complexity = "high", time.mode = "auto")
-          ),
-          interactions = list(
-            time.with = c("history", A0.name, "baseline"),
-            history.with = c("history", "baseline", A0.name),
-            baseline.with = c("baseline", A0.name)
-          )
-        )
-      } else if (hal.jj == "full") {
-        hal.jj <- list(
-          components = list(
-            baseline = list(complexity = "high"),
-            history = list(complexity = "high", time.mode = "auto")
-          ),
-          interactions = list(
-            time.with = c("history", A0.name),
-            history.with = c("history"),
-            baseline.with = c("baseline", A0.name)
-          )
-        )
-      } else if (hal.jj == "no.interactions") {
-        hal.jj <- list(
-          components = list(
-            baseline = list(complexity = "medium"),
-            history = list(complexity = "medium", time.mode = "auto")
-          )
-        )
-      } else if (hal.jj == "baseline") {
-        hal.jj <- list(
-          components = list(
-            baseline = list(complexity = "medium"),
-            history = list(complexity = "none", time.mode = "none")
-          )
-        )
-      } else if (hal.jj == "sparse") {
-        hal.jj <- list(
-          components = list(
-            baseline = list(complexity = "medium"),
-            history = list(complexity = "medium", time.mode = "none")
-          )
-        )
-      } else {
-        message("NB: the choice of hal not supported - sparse will be fitted")
-        hal.jj <- list(
-          components = list(
-            baseline = list(complexity = "medium"),
-            history = list(complexity = "medium", time.mode = "none")
-          )
-        )
-      }
-
-      if (length(use.times) > 0) {
-        hal.jj[["components"]][length(hal.jj[["components"]]) + 1] <-
-          list(list(use.times = use.times))
-        names(hal.jj[["components"]])[length(hal.jj[["components"]])] <-
-          "time"
-      }
-    }
-
-    if (sum(names(hal.jj) %in% c("components", "interactions")) > 0) {
-      hal.out <- c()
-      baseline <- hal.jj[["components"]][["baseline"]]
-      if (length(baseline) > 0) {
-        if (baseline$complexity == "medium") {
-          hal.out <- c(hal.out, cut.one.way = 20)
-        } else if (baseline$complexity == "high") {
-          hal.out <- c(hal.out, cut.one.way = 35)
-        } else {
-          hal.out <- c(hal.out, cut.one.way = 10)
-        }
-      }
-      history <- hal.jj[["components"]][["history"]]
-      if (length(history) > 0) {
-        if (history$complexity == "medium") {
-          hal.out <- c(hal.out, max.count = min(3, NK), cut.Tk = 5)
-        } else if (history$complexity == "high") {
-          hal.out <- c(hal.out, max.count = min(10, NK), cut.Tk = 10)
-        } else if (history$complexity == "low") {
-          hal.out <- c(hal.out, max.count = min(2, NK), cut.Tk = 2)
-        } else {
-          hal.out <- c(hal.out, max.count = 0, cut.Tk = 0)
-        }
-        if (!("time.mode" %in% names(history))) {
-          history$time.mode <- "auto"
-        }
-        if (history$time.mode == "auto") {
-          hal.out <- c(
-            hal.out,
-            T.vars = grep(
-              paste0(".", 1:hal.out["max.count"], collapse = "|"),
-              T.vars,
-              value = TRUE
-            )
-          )
-        } else if (history$time.mode == "first" && hal.out["max.count"] >= 1) {
-          hal.out <- c(
-            hal.out,
-            T.vars = grep(
-              grep("\\.1$", T.vars, value = TRUE),
-              T.vars,
-              value = TRUE
-            )
-          )
-        } else {
-          hal.out <- c(hal.out, T.vars = "")
-        }
-      }
-      ## this is test, not recommended
-      time <- hal.jj[["components"]][["time"]]
-      if (length(time) > 0) {
-        if ("complexity" %in% names(time)) {
-          if (time$complexity == "medium") {
-            hal.out <- c(hal.out, penalize.time = 0.4)
-          } else if (time$complexity == "high") {
-            hal.out <- c(hal.out, penalize.time = 0)
-          } else if (time$complexity == "none") {
-            hal.out <- c(hal.out, penalize.time = 1)
-          } else {
-            hal.out <- c(hal.out, penalize.time = 0.7)
-          }
-        }
-        if ("use.times" %in% names(time)) {
-          hal.out <- c(hal.out, use.times = time$use.times)
-        }
-      }
-
-      if (sum(names(hal.jj) %in% c("interactions")) > 0) {
-        two.way.out <- list()
-
-        time.with <- hal.jj[["interactions"]][["time.with"]]
-        if (length(time.with) > 0) {
-          if ("history" %in% time.with) {
-            for (T.var in hal.out[grep("T.vars", names(hal.out))]) {
-              two.way.out[[length(two.way.out) + 1]] <-
-                c("time", T.var, 30, 10)
-            }
-            for (N.var in setdiff(N.vars, grep("T.", N.vars, value = TRUE))) {
-              two.way.out[[length(two.way.out) + 1]] <-
-                c("time", N.var, 10, 10)
-            }
-          }
-          if (length(A0.name) > 0) {
-            if (A0.name %in% time.with) {
-              two.way.out[[length(two.way.out) + 1]] <-
-                c("time", A0.name, 10)
-            }
-          }
-          if ("baseline" %in% time.with) {
-            for (baseline.var in setdiff(baseline.vars, A0.name)) {
-              two.way.out[[length(two.way.out) + 1]] <-
-                c("time", baseline.var, 10)
-            }
-          }
-        }
-
-        ### fix: need to make this:
-        history.with <- hal.jj[["interactions"]][["history.with"]]
-        if (length(history.with) > 0) {
-          if ("history" %in% history.with) {
-            T.vars <- hal.out[grep("T.vars", names(hal.out))]
-            length.T.vars <- length(T.vars)
-            if (length.T.vars > 1) {
-              for (tt1 in 1:(length.T.vars - 1)) {
-                for (tt2 in (tt1 + 1):length(T.vars)) {
-                  two.way.out[[length(two.way.out) + 1]] <-
-                    c(T.vars[tt1], T.vars[tt2], min(10, hal.out["cut.Tk"]))
-                }
-              }
-            }
-          }
-          if (length(A0.name) > 0) {
-            if (A0.name %in% history.with) {
-              for (T.var in hal.out[grep("T.vars", names(hal.out))]) {
-                two.way.out[[length(two.way.out) + 1]] <-
-                  c(A0.name, T.var, 10)
-              }
-              for (N.var in setdiff(
-                N.vars,
-                grep("T.", N.vars, value = TRUE)
-              )) {
-                two.way.out[[length(two.way.out) + 1]] <-
-                  c(A0.name, N.var, 10)
-              }
-            }
-          }
-          if ("baseline" %in% history.with) {
-            for (baseline.var in setdiff(baseline.vars, A0.name)) {
-              for (T.var in hal.out[grep("T.vars", names(hal.out))]) {
-                two.way.out[[length(two.way.out) + 1]] <-
-                  c(baseline.var, T.var, 10)
-              }
-              for (N.var in setdiff(
-                N.vars,
-                grep("T.", N.vars, value = TRUE)
-              )) {
-                two.way.out[[length(two.way.out) + 1]] <-
-                  c(baseline.var, N.var, 10)
-              }
-            }
-          }
-        }
-
-        baseline.with <- hal.jj[["interactions"]][["baseline.with"]]
-        if (length(baseline.with) > 0) {
-          if ("baseline" %in% baseline.with) {
-            baseline.covars <- setdiff(baseline.vars, A0.name)
-            length.baseline <- length(baseline.covars)
-            if (length.baseline > 1) {
-              for (baseline.j1 in 1:(length.baseline - 1)) {
-                for (baseline.j2 in (baseline.j1 + 1):length(
-                  baseline.covars
-                )) {
-                  two.way.out[[length(two.way.out) + 1]] <-
-                    c(
-                      baseline.covars[baseline.j1],
-                      baseline.covars[baseline.j2],
-                      10
-                    )
-                }
-              }
-            }
-          }
-          if (length(A0.name) > 0) {
-            if (A0.name %in% baseline.with) {
-              baseline.covars <- setdiff(baseline.vars, A0.name)
-              for (baseline.j1 in seq_along(baseline.covars)) {
-                two.way.out[[length(two.way.out) + 1]] <-
-                  c(baseline.covars[baseline.j1], A0.name, 10)
-              }
-            }
-          }
-        }
-      } else {
-        two.way.out <- list()
-      }
-
-      hal.out <- c(hal.out, two.way = unique(two.way.out))
-    }
-
-    return(hal.out)
-  }
-
-  ## FIX! need to make this work
-  fit.hals.list <- lapply(seq_along(hal.sl), function(hal.jj) {
-    hal.parameters <- make.hal(hal.jj = hal.sl[[hal.jj]])
-
-    if (length(grep("penalize.time", names(hal.parameters))) > 0) {
-      penalize.time <- as.numeric(hal.parameters[grep(
-        "penalize.time",
-        names(hal.parameters)
-      )])
-    }
-
-    if (length(grep("use.times", names(hal.parameters))) > 0) {
-      use.times <- as.numeric(hal.parameters[grep(
-        "use.times",
-        names(hal.parameters)
-      )])
-    } else {
-      use.times <- 1
-    }
-
-    if (verbose) {
-      message(paste0(hal.jj, "/", length(hal.sl), " (hal-sl)"))
-    }
-
-    hal.formula.main <- make.hal.formula(
-      cut.one.way = ifelse(
-        "cut.one.way" %in% names(hal.parameters),
-        as.numeric(hal.parameters[["cut.one.way"]]),
-        cut.one.way
-      ),
-      cut.Tk = if (length(grep("cut.Tk", names(hal.parameters))) > 0) {
-        as.numeric(hal.parameters[grep("cut.Tk", names(hal.parameters))])
-      } else {
-        cut.Tk
-      },
-      cut.Tk.values = if (
-        length(grep("cut.Tk.values", names(hal.parameters))) > 0
-      ) {
-        hal.parameters[grep("cut.Tk.values", names(hal.parameters))]
-      } else {
-        cut.Tk.values
-      },
-      two.way = if (any(grepl("two.way", names(hal.parameters)))) {
-        which.two.way <- grep("two.way", names(hal.parameters))
-        lapply(which.two.way, function(tw) hal.parameters[[tw]])
-      } else {
-        two.way
-      },
-      N.vars = if (length(grep("N.vars", names(hal.parameters))) > 0) {
-        hal.parameters[grep("N.vars", names(hal.parameters))]
-      } else {
-        N.vars
-      },
-      T.vars = if (length(grep("T.vars", names(hal.parameters))) > 0) {
-        hal.parameters[grep("T.vars", names(hal.parameters))]
-      } else {
-        T.vars
-      },
-      max.count = ifelse(
-        "max.count" %in% names(hal.parameters),
-        as.numeric(hal.parameters[["max.count"]]),
-        max.count
-      )
-    )
-
-    X <- Matrix(
-      model.matrix(formula(hal.formula.main), data = tmp.long.reduced),
-      sparse = TRUE
-    )
-
-    X <- X[, !(colnames(X) %in% grep("FALSE", colnames(X), value = TRUE))]
-
-    ##col_ones <- Matrix::colMeans(X != 0)
-    ##X <- X[, col_ones >= min.no.of.ones]
-
-    x.vector <- hash_sparse_rows_dgC(X)
-    tmp.long.reduced[, x := x.vector]
-
-    if (length(seed.hal) == 0) {
-      seed.hal <- sample(1e8, 1)
-    }
-
-    fit.hals <- lapply(deltas.hal, function(delta.value) {
-      ##message("-------")
-      if (verbose) {
-        message(paste0("delta = ", delta.value))
-      }
-      ##message("-------")
-
-      tmp.long.reduced[, risk.time := get(paste0("risk.time.", delta.value))]
-
-      first.hal <- fit.hal(
-        hal.pseudo.dt = tmp.long.reduced[tmp.long.reduced[[paste0(
-          "at.risk.",
-          delta.value
-        )]]],
-        X.hal = X[tmp.long.reduced[[paste0("at.risk.", delta.value)]], ],
-        delta.var = "delta",
-        delta.value = delta.value,
-        time.var = "time",
-        treatment = A0.name,
-        lambda.cvs = lambda.cvs,
-        penalize.time = if (penalize.time < 1) {
-          penalize.time
-        } else {
-          screen.two.way | penalize.time
-        }, #FALSE,
-        penalize.treatment = screen.two.way, #FALSE,
-        npenalize.vars = npenalize.vars,
-        event.dependent.cv = event.dependent.cv,
-        reduce.seed.dependence = reduce.seed.dependence,
-        return.train.fit = FALSE,
-        use.times = use.times,
-        check.support.for.basis.functions = 0.01,
-        V = V,
-        parallelize.cve = min(detectCores() - 1, use.cores),
-        cv.glmnet = cv.glmnet,
-        verbose = verbose.hal,
-        return.cve = TRUE,
-        seed = seed.hal
-      )
-
-      if (screen.two.way) {
-        get.coef <- coef(first.hal$hal.fit, s = first.hal$lambda)
-        coef.dt <- data.table(
-          non.zero = get.coef@Dimnames[[1]][get.coef@i + 1],
-          coef = get.coef@x
-        ) #[non.zero %in% c("Aobs", "Y.dummy >= 1TRUE")]
-        first.hal.coefs <- coef.dt[["coef"]]
-        which.two.way <- names(first.hal.coefs) <- gsub(
-          "TRUE|FALSE",
-          "",
-          paste0(coef.dt[["non.zero"]])
-        )
-        two.way <- do.call(
-          "rbind",
-          combn(
-            which.two.way[which.two.way != "(Intercept)"],
-            2,
-            simplify = FALSE
-          )
-        )
-        two.way <- two.way[
-          apply(two.way, 1, function(two.way.row) {
-            (strsplit(two.way.row[1], ">=")[[1]][1] !=
-              strsplit(two.way.row[2], ">=")[[1]][1])
-          }),
-        ]
-        hal.formula.main.2 <-
-          paste0(
-            hal.formula.main,
-            " + ",
-            paste0(
-              "(",
-              two.way[, 1],
-              "):(",
-              two.way[, 2],
-              ")",
-              collapse = "+"
-            )
-          )
-        X.2 <- Matrix(
-          model.matrix(formula(hal.formula.main.2), data = tmp.long.reduced),
-          sparse = TRUE
-        )
-        return(
-          fit.hal(
-            hal.pseudo.dt = tmp.long.reduced[tmp.long.reduced[[paste0(
-              "at.risk.",
-              delta.value
-            )]]],
-            X.hal = X.2[tmp.long.reduced[[paste0("at.risk.", delta.value)]]],
-            delta.var = "delta",
-            delta.value = delta.value,
-            time.var = "time",
-            treatment = A0.name,
-            lambda.cvs = lambda.cvs,
-            penalize.time = FALSE | penalize.time,
-            penalize.treatment = FALSE,
-            event.dependent.cv = event.dependent.cv,
-            reduce.seed.dependence = reduce.seed.dependence,
-            return.train.fit = FALSE,
-            use.times = use.times,
-            check.support.for.basis.functions = TRUE,
-            V = V,
-            parallelize.cve = min(detectCores() - 1, use.cores),
-            cv.glmnet = cv.glmnet,
-            verbose = verbose.hal,
-            return.cve = TRUE,
-            seed = seed.hal
-          )
-        )
-      } else {
-        return(first.hal)
-      }
-    })
-  })
-
-  if (length(fit.hals.list) == 1) {
-    fit.hals <- fit.hals.list[[1]]
-    if (!verbose.hal && verbose) {
-      lapply(fit.hals, function(fh) {
-        message("--------------------------------------------")
-        message(paste0("delta = ", fh$delta.value))
-        message("--------------------------------------------")
-        .message_print(coef(fh$hal.fit, s = fh$lambda.cv))
-      })
-    }
-  } else if (length(fit.hals.list) > 1) {
-    fit.hals <- lapply(
-      seq_along(fit.hals.list[[1]]),
-      function(fh.process.index) {
-        if (verbose) {
-          message("--------------------------------------------")
-          message(paste0(
-            "delta = ",
-            fit.hals.list[[1]][[fh.process.index]]$delta.value
-          ))
-          message("--------------------------------------------")
-        }
-        # here:
-        inner.cve <- sapply(fit.hals.list, function(fh) {
-          fh[[fh.process.index]]$cve
-        })
-        picked <- (seq_along(inner.cve))[inner.cve == min(inner.cve)]
-        if (verbose) {
-          .message_print(inner.cve)
-        }
-        if (verbose) {
-          message(paste0("picked hal: ", picked))
-        }
-        fh <- fit.hals.list[[picked]][[fh.process.index]]
-        if (verbose) {
-          .message_print(coef(fh$hal.fit, s = fh$lambda.cv))
-        }
-        return(fh)
-      }
-    )
-  }
-
-  tmp.long[, risk.time := time - tstart]
-
-  hal.coefs <- lapply(fit.hals, function(fh) {
-    delta <- fh$delta.value
-    get.coef <- coef(fh$hal.fit, s = fh$lambda)
-    coef.dt <- data.table(
-      non.zero = get.coef@Dimnames[[1]][get.coef@i + 1],
-      coef = get.coef@x
-    ) #[non.zero %in% c("Aobs", "Y.dummy >= 1TRUE")]
-    coefs <- coef.dt[["coef"]]
-    names(coefs) <- paste0(coef.dt[["non.zero"]])
-    return(coefs)
-  })
-
-  non.zero.vars <- unique(unlist(sapply(
-    hal.coefs[deltas.hal != 0],
-    function(hal.coef) names(hal.coef)
-  )))
-
-  non.zero.state.vars <- lapply(N.vars, function(N.var) {
-    tmp.vars <- gsub("TRUE", "", grep(N.var, non.zero.vars, value = TRUE))
-    tmp.interaction <- grep(":", tmp.vars, value = TRUE)
-    if (length(tmp.interaction) > 0) {
-      tmp.interaction.vars <- unlist(lapply(
-        strsplit(tmp.interaction, ":"),
-        function(interaction.split) {
-          grep(N.var, interaction.split, value = TRUE)
-        }
-      ))
-      tmp.vars <- unique(c(
-        setdiff(tmp.vars, tmp.interaction),
-        tmp.interaction.vars
-      ))
-    }
-    return(sort(unique(tmp.vars[
-      !tmp.vars %in% grep(paste0("T.", N.var), tmp.vars, value = TRUE)
-    ])))
-  })
-  names(non.zero.state.vars) <- N.vars
-  ## the following is to make sure that N.x >= y is always included when T.x.y is
-  for (T.var in T.vars) {
-    if (length(non.zero.state.vars[[T.var]]) > 0) {
-      time.value <- as.numeric(strsplit(T.var, "\\.")[[1]][3])
-      if (is.na(time.value)) {
-        time.value <- 1
-      }
-      time.var <- strsplit(T.var, "\\.")[[1]][2]
-      if (
-        all(
-          non.zero.state.vars[[time.var]] !=
-            paste0(time.var, " >= ", time.value)
-        )
-      ) {
-        non.zero.state.vars[[time.var]] <-
-          sort(c(
-            non.zero.state.vars[[time.var]],
-            paste0(time.var, " >= ", time.value)
-          ))
-      }
-    }
-  }
-  ##message("FIX: CHECK this below")
-  non.zero.state.vars <- non.zero.state.vars[(seq_along(
-    non.zero.state.vars
-  ))[sapply(non.zero.state.vars, function(non.zero) {
-    length(non.zero) > 0
-  })]]
-
-  list(
-    tmp.long = tmp.long,
-    fits = fit.hals,
-    which.hal = which.hal,
-    N.vars = N.vars,
-    T.vars = T.vars,
-    non.zero.state.vars = non.zero.state.vars
-  )
-}
-
-# The HAL design matrices on `tmp.long`, split into the columns that do not
-# depend on the state or treatment (static), those that depend on the state
-# (dynamic), on the treatment (A0) or on both (A0.dynamic).
-.hal_design <- function(hal, tmp.long, A0.name) {
-  fit.hals <- hal$fits
-  N.vars <- hal$N.vars
-
-  hal.vars.list <- lapply(seq_along(fit.hals), function(kk) {
-    test.get.beta <- try(
-      out.beta <- fit.hals[[kk]][["hal.fit"]]$beta@Dimnames[[1]],
-      silent = TRUE
-    )
-    if (any(class(test.get.beta) == "try-error")) {
-      out.beta <- fit.hals[[kk]][["hal.fit"]]$glmnet$beta@Dimnames[[1]]
-    }
-    return(out.beta)
-  })
-
-  hal.vars <- unique(c(unlist(hal.vars.list)))
-
-  if (length(A0.name) > 0 && any(grepl(":", hal.vars))) {
-    hal.vars.A0.dynamic <- unlist(sapply(N.vars, function(N.var) {
-      tmp.vars <- #gsub("TRUE", "", grep(N.var, unlist(hal.vars.list), value = TRUE))
-        grep(N.var, unlist(hal.vars.list), value = TRUE)
-      tmp.vars <- tmp.vars[
-        tmp.vars %in% grep(A0.name, unlist(hal.vars.list), value = TRUE)
-      ]
-      return(unique(tmp.vars[
-        !tmp.vars %in% grep(paste0("T.", N.var), tmp.vars, value = TRUE)
-      ]))
-    }))
-  } else {
-    hal.vars.A0.dynamic <- NULL
-  }
-
-  hal.vars.dynamic <- setdiff(
-    unlist(sapply(N.vars, function(N.var) {
-      tmp.vars <- #gsub("TRUE", "", grep(N.var, unlist(hal.vars.list), value = TRUE))
-        grep(N.var, unlist(hal.vars.list), value = TRUE)
-      return(unique(tmp.vars[
-        !tmp.vars %in% grep(paste0("T.", N.var), tmp.vars, value = TRUE)
-      ]))
-    })),
-    hal.vars.A0.dynamic
-  )
-
-  if (length(A0.name) > 0) {
-    hal.vars.A0 <- setdiff(
-      grep(
+    variants <- lapply(library, function(changes) {
+      .hal_fit_one(
+        d,
+        vars,
+        utils::modifyList(settings, changes),
         A0.name,
-        hal.vars[!(hal.vars %in% grep("FALSE", hal.vars, value = TRUE))],
-        value = TRUE
-      ),
-      hal.vars.A0.dynamic
-    )
-  } else {
-    hal.vars.A0 <- NULL
-  }
-
-  hal.vars.static <- setdiff(
-    hal.vars,
-    c(
-      hal.vars.dynamic,
-      hal.vars.A0,
-      hal.vars.A0.dynamic,
-      unique(unlist(sapply(N.vars, function(N.var) {
-        grep(N.var, unlist(hal.vars.list), value = TRUE)
-      })))
-    )
-  )
-
-  hal$vars.list <- hal.vars.list
-  hal$vars.static <- hal.vars.static
-  hal$vars.dynamic <- hal.vars.dynamic
-  hal$vars.A0 <- hal.vars.A0
-  hal$vars.A0.dynamic <- hal.vars.A0.dynamic
-  hal$X.static <- .hal_matrix(hal.vars.static, tmp.long)
-  hal$X.dynamic <- .hal_matrix(hal.vars.dynamic, tmp.long)
-  hal$X.A0 <- if (length(A0.name) > 0) {
-    .hal_matrix(hal.vars.A0, tmp.long)
-  } else {
-    .hal_empty_matrix(tmp.long)
-  }
-  hal$X.A0.dynamic <- if (length(hal.vars.A0.dynamic) > 0) {
-    .hal_matrix(hal.vars.A0.dynamic, tmp.long)
-  } else {
-    .hal_empty_matrix(tmp.long)
-  }
-  hal
-}
-
-# Rebuild the treatment parts of the HAL design after the treatment column of
-# `data` has been set to an arm.
-.hal_design_set_arm <- function(hal, data) {
-  hal$X.A0 <- .hal_matrix(hal$vars.A0, data)
-  if (length(hal$vars.A0.dynamic) > 0) {
-    hal$X.A0.dynamic <- .hal_matrix(hal$vars.A0.dynamic, data)
-  }
-  hal
-}
-
-# Rebuild the state parts of the HAL design for the state columns of `data`.
-.hal_design_set_state <- function(hal, data) {
-  hal$X.dynamic <- .hal_matrix(hal$vars.dynamic, data)
-  if (length(hal$vars.A0.dynamic) > 0) {
-    hal$X.A0.dynamic <- .hal_matrix(hal$vars.A0.dynamic, data)
-  }
-  hal
-}
-
-# The HAL hazard increments of process `name` on the current design.
-.hal_predict <- function(hal, name, risk.time) {
-  k <- match(name, names(hal$which.hal)[hal$which.hal])
-  fit <- hal$fits[[k]]
-  X <- cbind(hal$X.static, hal$X.dynamic, hal$X.A0.dynamic, hal$X.A0)
-  exp(predict(
-    fit[["hal.fit"]],
-    X[, hal$vars.list[[k]]],
-    newoffset = 0,
-    s = fit[["lambda.cv"]]
-  )) *
-    risk.time
-}
-
-# The sparse design matrix of the HAL basis functions `vars` on `data`.
-.hal_matrix <- function(vars, data) {
-  terms <- paste0("(", gsub("FALSE|TRUE", "", gsub(":", "):(", vars)), ")")
-  X <- Matrix(
-    model.matrix(
-      formula(paste0("delta~-1+", paste(terms, collapse = "+"))),
-      data = data
-    ),
-    sparse = TRUE
-  )
-  .flip_interactions(X, vars)
-}
-
-.hal_empty_matrix <- function(data) {
-  Matrix(0, nrow = nrow(data), ncol = 0, sparse = TRUE)
-}
-
-# Rename the interaction columns of X.mat that model.matrix() named in the
-# other order than var.vec.
-.flip_interactions <- function(X.mat, var.vec) {
-  cols.diff <- setdiff(var.vec, colnames(X.mat))
-  if (length(cols.diff) > 0) {
-    cols.diff.rev <- sapply(cols.diff, function(x) {
-      if (!grepl(":", x)) {
-        return(x)
-      }
-      parts <- strsplit(x, ":", fixed = TRUE)[[1]]
-      paste(rev(parts), collapse = ":")
+        folds,
+        name,
+        verbose
+      )
     })
-    cols.diff.TF <- grep("TRUE|FALSE", cols.diff, value = TRUE)
-    if (length(cols.diff.TF) > 0) {
-      idx <- match(cols.diff.rev, colnames(X.mat))
-      valid <- !is.na(idx)
-      colnames(X.mat)[idx[valid]] <- cols.diff[valid]
+    losses <- vapply(variants, `[[`, numeric(1), "cv_loss")
+    pick <- if (all(is.na(losses))) 1L else which.min(losses)
+    fit <- variants[[pick]]
+    fit$variant <- if (is.null(names(library))) {
+      as.character(pick)
+    } else {
+      names(library)[pick]
     }
-    if (length(cols.diff.TF) < length(cols.diff)) {
-      idx <- match(cols.diff.rev, gsub("TRUE|FALSE", "", colnames(X.mat)))
-      valid <- !is.na(idx)
-      colnames(X.mat)[idx[valid]] <- cols.diff[valid]
+    fit$variant_cv_loss <- stats::setNames(losses, names(library))
+    if (verbose && length(variants) > 1) {
+      message("HAL model of ", name, ": variant ", fit$variant, " chosen")
     }
-  }
-  X.mat
+    list(fit = fit)
+  })
+  fits
 }
 
-# The state space from the state variables with non-zero HAL coefficients,
-# or NULL if there are none. Also recodes the jump time columns of
-# `tmp.long` to the HAL knots. Returns list(depend.matrix, tmp.long).
-.hal_state_space <- function(hal, tmp.long) {
-  non.zero.state.vars <- hal$non.zero.state.vars
-  N.vars <- hal$N.vars
-  T.vars <- hal$T.vars
-  if (length(non.zero.state.vars) == 0) {
-    return(list(depend.matrix = NULL, tmp.long = tmp.long))
+# The "baseline hazard" tables of HAL processes for .expand_to_grid(): the
+# widths of the time grid, so that a hazard increment is dhazard *
+# exp(lp), as for a Cox fit.
+.hal_hazard_tables <- function(hal.names, unique.times) {
+  widths <- diff(c(0, unique.times))
+  lapply(stats::setNames(nm = hal.names), function(name) {
+    tab <- data.table(time = unique.times, dhazard = widths)
+    tab[, hazard := cumsum(dhazard)]
+    setnames(tab, c("dhazard", "hazard"), paste0(c("dhazard.", "hazard."), name))
+    tab
+  })
+}
+
+# Evaluate `expr` with the random seed `seed` (if not NULL), restoring the
+# random number state afterwards.
+.hal_with_seed <- function(seed, expr) {
+  if (is.null(seed)) {
+    return(expr)
   }
-  grid.list <- lapply(
-    seq_along(non.zero.state.vars),
-    function(non.zero.jj) {
-      non.zero.var <- names(non.zero.state.vars)[non.zero.jj]
-      if (non.zero.var %in% setdiff(N.vars, T.vars)) {
-        return(
-          0:max(as.numeric(gsub(
-            paste0(non.zero.var, ">="),
-            "",
-            gsub(" ", "", non.zero.state.vars[[non.zero.jj]])
-          )))
-        )
-      } else {
-        return(c(
-          0,
-          sapply(
-            seq_along(non.zero.state.vars[[non.zero.var]]),
-            function(sss) {
-              return(as.numeric(gsub(
-                paste0(paste0(non.zero.var, ">=")),
-                "",
-                gsub(" ", "", non.zero.state.vars[[non.zero.var]][sss])
-              )))
-            }
-          )
-        ))
-      }
-    }
+  if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
+    old <- get(".Random.seed", envir = globalenv())
+    on.exit(assign(".Random.seed", old, envir = globalenv()))
+  } else {
+    on.exit(rm(".Random.seed", envir = globalenv()))
+  }
+  set.seed(seed)
+  expr
+}
+
+#' @export
+print.hal_fit <- function(x, ...) {
+  cat("HAL hazard model of ", x$name, "\n", sep = "")
+  cat(
+    "  ", nrow(x$columns), " basis functions (", sum(x$beta != 0),
+    " non-zero) on ", x$n_patterns, " patterns, ", x$n_events, " events\n",
+    sep = ""
   )
-  depend.matrix <- as.data.table(do.call(expand.grid, grid.list))
-  setnames(depend.matrix, names(non.zero.state.vars))
-  #names(depend.matrix) <- names(non.zero.state.vars)
-  T.vars <- grep("T.", names(non.zero.state.vars), value = TRUE)
-  if (length(T.vars) > 0) {
-    for (T.var in T.vars) {
-      time.var <- strsplit(T.var, "\\.")[[1]][2]
-      time.value <- as.numeric(strsplit(T.var, "\\.")[[1]][3])
-      if (is.na(time.value)) {
-        time.value <- 1
-      }
-      depend.matrix <- depend.matrix[
-        !(depend.matrix[[time.var]] <= time.value - 1 &
-          depend.matrix[[T.var]] > 0)
-      ]
-    }
+  if (is.finite(x$lambda_cv)) {
+    cat("  lambda (CV): ", signif(x$lambda_cv, 3), "\n", sep = "")
   }
-
-  for (non.zero.jj in (seq_along(non.zero.state.vars))[
-    names(non.zero.state.vars) %in% T.vars
-  ]) {
-    non.zero.var <- names(non.zero.state.vars)[non.zero.jj]
-    non.zero.var.states <- non.zero.state.vars[[non.zero.var]]
-    tmp.long[
-      eval(parse(text = paste0("!(", non.zero.var.states[1], ")"))),
-      (paste0(non.zero.var, "_1")) := 0
-    ]
-    tmp.long[
-      eval(parse(
-        text = paste0(
-          "!(",
-          gsub(non.zero.var, "time", non.zero.var.states[1]),
-          ")"
-        )
-      )),
-      (gsub("T.", "time.", non.zero.var)) := 0
-    ]
-    for (each.jj in seq_along(non.zero.var.states)) {
-      value.jj <- as.numeric(gsub(
-        paste0(paste0(non.zero.var, ">=")),
-        "",
-        gsub(" ", "", non.zero.state.vars[[non.zero.var]][each.jj])
-      ))
-      tmp.long[
-        eval(parse(text = non.zero.var.states[each.jj])),
-        (paste0(non.zero.var, "_1")) := value.jj
-      ]
-      tmp.long[
-        eval(parse(
-          text = gsub(non.zero.var, "time", non.zero.var.states[each.jj])
-        )),
-        (gsub("T.", "time.", non.zero.var)) := value.jj
-      ]
-    }
-    #tmp.long[[paste0(non.zero.var)]] <- tmp.long[[paste0(non.zero.var, "_1")]]
-    #tmp.long[[paste0(non.zero.var, "_1")]] <- NULL
-    tmp.long[, (non.zero.var) := get(paste0(non.zero.var, "_1"))]
-    tmp.long[, (paste0(non.zero.var, "_1")) := NULL]
+  if (!is.null(x$variant) && length(x$variant_cv_loss) > 1) {
+    cat("  variant: ", x$variant, "\n", sep = "")
   }
-  list(depend.matrix = depend.matrix, tmp.long = tmp.long)
-}
-
-# The jump time variables of the HAL state space.
-.hal_time_vars <- function(hal) {
-  grep("T.", names(hal$non.zero.state.vars), value = TRUE)
-}
-
-# Hash each row of a sparse matrix by its sparsity pattern and values, as a
-# fast way to find unique rows.
-hash_sparse_rows_dgC <- function(M) {
-  stopifnot(inherits(M, "dgCMatrix"))
-
-  p <- M@p
-  i <- M@i
-  x <- M@x
-  nr <- M@Dim[1]
-
-  # storage: list of integer/values per row
-  idx_list <- vector("list", nr)
-  val_list <- vector("list", nr)
-
-  # loop over columns, add entries to each row
-  for (col in seq_len(M@Dim[2])) {
-    start <- p[col] + 1
-    end <- p[col + 1]
-
-    if (end >= start) {
-      rows <- i[start:end] + 1 # row indices (1-based)
-      vals <- x[start:end] # values
-
-      # append col index + value to each row's list
-      for (k in seq_along(rows)) {
-        r <- rows[k]
-        idx_list[[r]] <- c(idx_list[[r]], col)
-        val_list[[r]] <- c(val_list[[r]], vals[k])
-      }
-    }
-  }
-
-  # hash each row using only the sparse pattern
-  out <- character(nr)
-  for (r in seq_len(nr)) {
-    out[r] <- digest::digest(
-      list(idx_list[[r]], val_list[[r]]),
-      algo = "xxhash64",
-      serialize = TRUE
-    )
-  }
-
-  out
+  invisible(x)
 }

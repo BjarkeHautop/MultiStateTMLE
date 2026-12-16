@@ -20,7 +20,6 @@ Depends:
 Imports:
     checkmate,
     data.table,
-    digest,
     Matrix,
     mirai (>= 2.2.0),
     nleqslv,
@@ -30,6 +29,7 @@ Imports:
     utils
 Suggests:
     gam,
+    glmnet,
     quarto,
     simevent (>= 0.1.1.9002),
     SuperLearner,

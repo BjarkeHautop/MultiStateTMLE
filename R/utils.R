@@ -79,27 +79,38 @@
 }
 
 # Defaults for the `hal_control` argument of fit_initial().
+# See the HAL section of fit_initial() and R/fit-initial-hal.R.
 .hal_control_defaults <- list(
-  cut_time = 35,
+  # basis
+  cut_time = 20,
   cut_one_way = 15,
-  cut_tk = 3,
-  cut_tk_values = NULL,
-  two_way = NULL,
-  reduce_nk = 0.025,
-  sl = NULL,
+  knots = list(),
+  two_way = "time",
+  cut_two_way = 5,
   screen_two_way = FALSE,
-  lambda_cvs = c(
+  max_count = 5,
+  cut_tk = 10,
+  support = 0.01,
+  reduce_states = TRUE,
+  drop = NULL,
+  # penalty
+  penalize_time = 0,
+  penalize_treatment = FALSE,
+  npenalize_vars = NULL,
+  standardize = TRUE,
+  lambda = c(
     (9:1) / 10,
     (9:2) / 10^2,
     seq(1 / 10^2, 1 / 10^5, length = 100)
   ),
-  event_dependent_cv = FALSE,
-  npenalize_vars = NULL,
+  maxit = 10000,
+  max_gb = 8,
+  # cross-validation
   v_folds = 10,
+  event_dependent_cv = FALSE,
+  reduce_seed_dependence = 1,
   seed = NULL,
-  reduce_seed_dependence = FALSE,
-  penalize_time = FALSE,
-  verbose = FALSE
+  library = NULL
 )
 
 # Bring one entry of .fit_initial_impl()'s `fit_types`,
