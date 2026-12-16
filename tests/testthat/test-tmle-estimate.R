@@ -424,3 +424,42 @@ test_that("a one-jump target not possible at baseline has an eic for everyone", 
     tolerance = 0.01
   )
 })
+
+test_that("a failed default targeting step falls back to target_by_state", {
+  fit <- fixture.fit(150)
+  iv <- scale_intensity(illness = 0.5)
+  # conv_const tiny and one step: the default step cannot converge, so the
+  # fallback runs; whichever attempt is kept, the result is finite.
+  ctl <- list(max_iter = 1, conv_const = 1e-12)
+  est <- suppressWarnings(tmle_estimate(fit, risk(death), iv, control = ctl))
+  expect_true(is.finite(est$estimate$estimate[1]))
+  # Without the fallback, the same call keeps the default step.
+  off <- suppressWarnings(tmle_estimate(
+    fit, risk(death), iv,
+    control = c(ctl, list(fallback_by_state = FALSE))
+  ))
+  expect_null(off$checks$fallback)
+  # When the default step converges, nothing changes.
+  a <- tmle_estimate(fit, risk(death), iv)
+  b <- tmle_estimate(fit, risk(death), iv, control = list(fallback_by_state = FALSE))
+  expect_equal(a$estimate, b$estimate)
+  expect_null(a$checks$fallback)
+})
+
+test_that("the fallback rescues a step that errors", {
+  fit <- fixture.fit(150)
+  iv <- scale_intensity(illness = 0.5)
+  # An error in the first attempt only: the second (target_by_state) runs.
+  calls <- 0
+  real <- .tmle_fixed_once
+  local_mocked_bindings(.tmle_fixed_once = function(...) {
+    calls <<- calls + 1
+    args <- list(...)
+    if (!isTRUE(args[[6]]$target_by_state)) stop("non-finite value for `x[1]`")
+    real(...)
+  })
+  est <- tmle_estimate(fit, risk(death), iv)
+  expect_true(is.finite(est$estimate$estimate[1]))
+  expect_match(est$checks$fallback[["death"]], "failed: non-finite")
+  expect_equal(calls, 2)
+})

@@ -11,6 +11,7 @@
   one_step = FALSE,
   block_size = 10,
   target_by_state = FALSE,
+  fallback_by_state = TRUE,
   conv_const = 1,
   max_iter = 10,
   min_iter = 0,
@@ -36,6 +37,10 @@
   checkmate::assert_flag(
     control$target_by_state,
     .var.name = "control$target_by_state"
+  )
+  checkmate::assert_flag(
+    control$fallback_by_state,
+    .var.name = "control$fallback_by_state"
   )
   checkmate::assert_number(
     control$conv_const,
