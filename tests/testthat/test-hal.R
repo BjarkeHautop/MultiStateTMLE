@@ -439,3 +439,32 @@ test_that("HAL stops before a design matrix above max_gb", {
     "would need about"
   )
 })
+
+test_that("HAL works with a state variable and an event_order grid", {
+  skip_if_not_installed("glmnet")
+  # As in the LEADER-like simulation: a HAL covariate that is a state
+  # variable, and event times rounded to a grid of cells.
+  models <- function(fit) list(
+    hazard_model(illness ~ biomarker + treatment, limit = 1, fit = fit),
+    hazard_model(death ~ biomarker + sick, fit = fit),
+    hazard_model(censoring ~ biomarker, fit = fit)
+  )
+  fits <- lapply(c(cox = "cox", hal = "hal"), function(fit) {
+    fit_initial(
+      illness_death,
+      models = models(fit),
+      tau = 1,
+      state_variables = list(sick = state_variable(start = 0, illness = 1)),
+      event_order = event_order("illness", "death", unit = 1 / 52),
+      hal_control = list(seed = 1, two_way = "all")
+    )
+  })
+  hal <- fits$hal$hal_fits$death
+  expect_s3_class(hal, "hal_fit")
+  expect_true("sick" %in% names(hal$knots))
+  est <- vapply(fits, function(f) {
+    tmle_estimate(f, risk(death), scale_intensity(illness = 0.5))$estimate$estimate[1]
+  }, numeric(1))
+  expect_true(all(is.finite(est)))
+  expect_lt(abs(est[["hal"]] - est[["cox"]]), 0.03)
+})
