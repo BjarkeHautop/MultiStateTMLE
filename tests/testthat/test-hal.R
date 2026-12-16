@@ -468,3 +468,72 @@ test_that("HAL works with a state variable and an event_order grid", {
   expect_true(all(is.finite(est)))
   expect_lt(abs(est[["hal"]] - est[["cox"]]), 0.03)
 })
+
+# Named presets of the library (after make.hal() of the old code).
+
+test_that(".hal_resolve_library() turns preset names into settings", {
+  lib <- .hal_resolve_library(c("low", "high"))
+  expect_named(lib, c("low", "high"))
+  expect_equal(lib$high$cut_one_way, 35)
+  lib <- .hal_resolve_library(list("default", wide = list(two_way = "all"), list(cut_time = 5)))
+  expect_named(lib, c("default", "wide", "3"))
+  expect_equal(lib$default$two_way, "history")
+  expect_equal(lib$wide$two_way, "all")
+  expect_error(.hal_resolve_library("huge"), "Unknown HAL preset")
+  expect_null(.hal_resolve_library(NULL))
+})
+
+test_that("two_way = \"history\" pairs time with history and treatment, and baseline pairs", {
+  vars <- c("time", "trt", "relapse", "x", "z")
+  kinds <- c(time = "time", trt = "treatment", relapse = "history", x = "baseline", z = "baseline")
+  pairs <- .hal_pairs("history", vars, "death", kinds)
+  expect_setequal(
+    vapply(pairs, paste, character(1), collapse = ":"),
+    c("time:trt", "time:relapse", "x:z")
+  )
+})
+
+test_that("a library of presets is chosen by cross-validation", {
+  skip_if_not_installed("glmnet")
+  fit <- fit_initial(
+    fixture.data(150),
+    models = hal.models(),
+    tau = 1,
+    hal_control = list(seed = 1, v_folds = 5, library = c("low", "medium", "high"))
+  )
+  hal <- fit$hal_fits$death
+  expect_true(hal$variant %in% c("low", "medium", "high"))
+  expect_named(hal$variant_cv_loss, c("low", "medium", "high"))
+  expect_equal(unname(hal$variant_cv_loss[hal$variant]), min(hal$variant_cv_loss))
+  est <- tmle_estimate(fit, risk(death), scale_intensity(illness = 0.5))
+  expect_true(is.finite(est$estimate$estimate[1]))
+})
+
+test_that("presets with other max_count: counts are tracked for the largest", {
+  skip_if_not_installed("glmnet")
+  skip_if_not_installed("simevent")
+  data <- simulate.recurrent(150, seed = 1)
+  # "baseline": no basis from the counts, but the count stays in the data.
+  fit <- fit_initial(
+    data,
+    models = recurrent.hal.models(),
+    tau = 1,
+    hal_control = list(seed = 1, v_folds = 5, library = "baseline")
+  )
+  expect_null(fit$hal_fits$death$knots$relapse)
+  expect_true(is.finite(
+    tmle_estimate(fit, risk(death), scale_intensity(relapse = 0.5))$estimate$estimate[1]
+  ))
+  # "baseline" and "high" (counts up to 10): HAL can use I(relapse >= k)
+  # beyond the default max_count of 5 if the data have such counts.
+  fit2 <- fit_initial(
+    data,
+    models = recurrent.hal.models(),
+    tau = 1,
+    hal_control = list(seed = 1, v_folds = 5, library = c("baseline", "high"))
+  )
+  expect_true(fit2$hal_fits$death$variant %in% c("baseline", "high"))
+  if (fit2$hal_fits$death$variant == "high") {
+    expect_true(all(fit2$hal_fits$death$knots$relapse %in% 1:10))
+  }
+})

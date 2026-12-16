@@ -154,9 +154,12 @@
 #' * `knots` (`list()`): knots to use instead, a list named by variable
 #'   (`"time"` for the time knots).
 #' * `two_way` (`"time"`): products of two basis functions: `"time"` for
-#'   time with each variable (time-varying effects), `"all"` for all pairs, a
-#'   list of pairs of variable names such as `list(c("time", "treatment"))`,
-#'   or `NULL` for none; each pair with `cut_two_way` (5) knots of each.
+#'   time with each variable (time-varying effects), `"all"` for all pairs,
+#'   `"history"` for time with each history variable (counts, event times,
+#'   covariates that change over time) and with the treatment, and all pairs
+#'   of baseline covariates (the old `make.hal()` "default"), a list of
+#'   pairs of variable names such as `list(c("time", "treatment"))`, or
+#'   `NULL` for none; each pair with `cut_two_way` (5) knots of each.
 #' * `screen_two_way` (`FALSE`): greedy screening of the products: a first
 #'   fit with main terms only, and products only of the knots it selects.
 #' * `max_count` (5): counts get the basis functions `I(count >= k)` for
@@ -196,7 +199,16 @@
 #'   changed from the above, such as
 #'   `list(main = list(), time_trt = list(two_way = list(c("time", "trt"))))`;
 #'   for each process, the variant with the smallest cross-validated loss is
-#'   used.
+#'   used. Entries can also be the names of presets, as
+#'   `library = c("low", "medium", "high")` or
+#'   `library = list("default", wide = list(two_way = "all"))`:
+#'   "low", "medium", "high" (10, 20, 35 knots per covariate, counts up to
+#'   1, 3, 10, products of time with each variable), and as the old
+#'   `make.hal()`: "default" (20 knots, counts up to 3, `two_way =
+#'   "history"` with 10 knots per variable in products), "no.interactions"
+#'   (as "default" without products) and "baseline" (no basis from the
+#'   counts, no products). All variants use the same folds and are fitted
+#'   one after the other; `max_gb` is checked for each.
 #'
 #' The fits are kept in `hal_fits`. With [mirai::daemons()] set, the
 #' daemons need the installed version of the package that has HAL.
@@ -558,6 +570,9 @@ fit_initial <- function(
   )
   any.hal <- any(which.hal)
   hal.names <- process.names[which.hal]
+  if (!is.null(hal_control$library)) {
+    hal_control$library <- .hal_resolve_library(hal_control$library)
+  }
   .check_hal_control(hal_control, hal.names)
   if (any.hal && !requireNamespace("glmnet", quietly = TRUE)) {
     stop("fit = \"hal\" requires the glmnet package.", call. = FALSE)
@@ -687,7 +702,9 @@ fit_initial <- function(
       .hal_variables(fit_types[[name]][["model"]], name, T.names),
       state.processes
     )
-    max.count <- .hal_settings(hal_control, name)$max_count
+    # The largest max_count over the library variants; at least 1, so that
+    # the count is a column of the data even with max_count = 0 (no basis).
+    max.count <- max(1, .hal_max_count(hal_control, name))
     for (p in used) {
       count.caps[[p]] <- as.integer(max(
         count.caps[[p]],

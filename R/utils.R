@@ -113,6 +113,26 @@
   library = NULL
 )
 
+# Named HAL variants, usable as entries of hal_control$library (chosen by
+# cross-validation for each process), after make.hal() of the old
+# prepare.initial():
+# * complexity levels of the one-way basis and the counts: "low", "medium",
+#   "high" (the old components' complexity: 10, 20, 35 knots per covariate;
+#   counts up to 1, 3, 10), with the default products (time x each variable);
+# * the old named specifications: "default" (medium, with products of time
+#   with the history and the treatment and of pairs of baseline covariates,
+#   10 knots each: two_way = "history"), "no.interactions" (medium, no
+#   products) and "baseline" (no basis from the counts: max_count = 0, no
+#   products).
+.hal_presets <- list(
+  low = list(cut_one_way = 10, max_count = 1),
+  medium = list(cut_one_way = 20, max_count = 3),
+  high = list(cut_one_way = 35, max_count = 10),
+  default = list(cut_one_way = 20, max_count = 3, two_way = "history", cut_two_way = 10),
+  no.interactions = list(cut_one_way = 20, max_count = 3, two_way = NULL),
+  baseline = list(cut_one_way = 20, max_count = 0, two_way = NULL)
+)
+
 # Bring one entry of .fit_initial_impl()'s `fit_types`,
 # list(delta, model, fit, at_risk, limit), to the internal form
 # list(delta, model, fit, at.risk), where `model` is the string

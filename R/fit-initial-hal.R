@@ -47,6 +47,62 @@
   setdiff(names(hal_control), names(.hal_control_defaults))
 }
 
+# hal_control$library with its named presets (.hal_presets) replaced by
+# their settings: the library may be a character vector of preset names or
+# a list whose entries are preset names or lists of settings. Entries are
+# named by their names, else by the preset name, else by their position.
+.hal_resolve_library <- function(library) {
+  if (is.null(library)) {
+    return(NULL)
+  }
+  if (is.character(library)) {
+    library <- as.list(library)
+  }
+  checkmate::assert_list(library, min.len = 1, .var.name = "hal_control$library")
+  given <- names(library)
+  if (is.null(given)) {
+    given <- rep("", length(library))
+  }
+  out <- lapply(library, function(entry) {
+    if (is.character(entry)) {
+      if (length(entry) != 1 || !entry %in% names(.hal_presets)) {
+        stop(
+          "Unknown HAL preset in hal_control$library: ",
+          paste(entry, collapse = ", "), ". The presets are ",
+          paste(names(.hal_presets), collapse = ", "), ".",
+          call. = FALSE
+        )
+      }
+      return(.hal_presets[[entry]])
+    }
+    entry
+  })
+  names(out) <- vapply(seq_along(library), function(i) {
+    if (nzchar(given[i])) {
+      given[i]
+    } else if (is.character(library[[i]])) {
+      library[[i]]
+    } else {
+      as.character(i)
+    }
+  }, character(1))
+  out
+}
+
+# The largest max_count of the HAL fit of process `name` over its library
+# variants (or its settings without a library): the counts must be tracked
+# that far before the fits.
+.hal_max_count <- function(hal_control, name) {
+  settings <- .hal_settings(hal_control, name)
+  variants <- hal_control$library
+  if (is.null(variants)) {
+    return(settings$max_count)
+  }
+  max(vapply(variants, function(changes) {
+    utils::modifyList(settings, changes)$max_count
+  }, numeric(1)))
+}
+
 # Check hal_control: common settings must be known, and entries named by a
 # process must be lists of known settings.
 .check_hal_control <- function(hal_control, hal.processes) {
@@ -368,7 +424,23 @@
     main <- main[0]
   }
 
-  pairs <- .hal_pairs(settings$two_way, names(knots), name)
+  # The kind of each variable, for two_way = "history": the treatment,
+  # history (counts, event times, covariates that change within an
+  # individual) or baseline.
+  first.row <- match(d$id, d$id)
+  kinds <- vapply(names(knots), function(v) {
+    if (v == "time") {
+      "time"
+    } else if (v %in% settings$.A0_name) {
+      "treatment"
+    } else if (v %in% settings$.count_names ||
+      isTRUE(any(d[[v]] != d[[v]][first.row]))) {
+      "history"
+    } else {
+      "baseline"
+    }
+  }, character(1))
+  pairs <- .hal_pairs(settings$two_way, names(knots), name, kinds)
   # The knots of a variable in products: evenly spread ones, among those
   # selected in the first fit with screening (screen_two_way).
   product.knots <- function(v) {
@@ -394,9 +466,25 @@
 # (all pairs of the variables with knots, time included), or a list of
 # pairs of names. Pairs with a variable the model does not have are
 # dropped with a message.
-.hal_pairs <- function(two_way, vars, name) {
+.hal_pairs <- function(two_way, vars, name, kinds = NULL) {
   if (is.null(two_way) || length(two_way) == 0) {
     return(list())
+  }
+  if (identical(two_way, "history")) {
+    # As the old make.hal() "default": time x each history variable (counts,
+    # event times, time-varying covariates) and the treatment, and all
+    # pairs of baseline covariates.
+    if (is.null(kinds)) {
+      kinds <- stats::setNames(rep("baseline", length(vars)), vars)
+    }
+    with.time <- if ("time" %in% vars) {
+      lapply(vars[kinds[vars] %in% c("history", "treatment")], function(v) c("time", v))
+    } else {
+      list()
+    }
+    baseline <- vars[kinds[vars] %in% "baseline"]
+    among <- if (length(baseline) >= 2) utils::combn(baseline, 2, simplify = FALSE) else list()
+    return(c(with.time, among))
   }
   if (identical(two_way, "all")) {
     if (length(vars) < 2) {
@@ -837,6 +925,7 @@
     settings <- .hal_settings(hal_control, name)
     # The processes whose counts are covariates: basis I(N >= k).
     settings$.count_names <- count.names
+    settings$.A0_name <- A0.name
     code <- fit_types[[name]][["delta"]]
     vars <- .hal_variables(fit_types[[name]][["model"]], name, T.names)
     rows.at.risk <- tmp.long$time <= tmp.long$final.time
