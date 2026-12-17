@@ -25,7 +25,8 @@
   targeting = "iterative",
   step_size = 0.1,
   max_steps = 500,
-  band_draws = 10000
+  band_draws = 10000,
+  min_nuisance = 1e-3
 )
 
 # Validate the `control` argument of tmle_estimate() and fill in its
@@ -77,6 +78,8 @@
                           .var.name = "control$max_steps")
   checkmate::assert_count(control$band_draws, positive = TRUE,
                           .var.name = "control$band_draws")
+  checkmate::assert_number(control$min_nuisance, lower = 0, upper = 1,
+                           .var.name = "control$min_nuisance")
   checkmate::assert_number(
     control$chunk_rows,
     lower = 1,

@@ -149,3 +149,16 @@ test_that("the propensity score can be estimated by super learning", {
   est <- tmle_estimate(sl2, risk(death), a = c(1, 0), times = 1)
   expect_true(all(est$checks$converged))
 })
+
+test_that("an exploding censoring hazard gives bounded weights, not NaN", {
+  fit <- baseline.fit()
+  # censoring survival under a near 0 for some: bounded by min_nuisance
+  set.seed(2)
+  fit$cox_fits$censoring$coefficients[] <- 40
+  est <- suppressWarnings(tmle_estimate(fit, risk(illness, death), a = 1, times = c(0.5, 1)))
+  expect_true(all(is.finite(est$estimate$estimate)) && all(is.finite(est$estimate$se)))
+  expect_true(est$checks$truncated[[1]][["surv_c"]] > 0)
+  # with the default data nothing is bounded
+  ok <- tmle_estimate(baseline.fit(), risk(death), a = 1, times = 1)
+  expect_equal(unname(ok$checks$truncated[[1]]), c(0, 0))
+})

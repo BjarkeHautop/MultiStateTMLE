@@ -82,6 +82,11 @@
 #'     the mean of the efficient influence curves is halved.
 #'   * `band_draws` (`10000`): draws for the simultaneous intervals over the
 #'     targets in the baseline setting.
+#'   * `min_nuisance` (`1e-3`): in the baseline setting, the propensity
+#'     score and the censoring survival are each bounded below by this (as
+#'     `cut.off.cens` of the web-appendix code), so that the weights stay
+#'     finite; the shares of rows bounded are in `checks$truncated`. `0`:
+#'     no bound.
 #' @param verbose Logical. If `TRUE`, print progress.
 #' @param times Optional increasing time points in `(0, tau]` at which to
 #'   estimate the risks of `target` together, in the baseline setting (see

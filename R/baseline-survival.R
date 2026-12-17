@@ -123,7 +123,13 @@
     g.a <- if (a == 1) p1 else 1 - p1
     observed.a <- tl[["A0.obs"]] == a
   }
-  h <- 1 / (g.a * surv.c)
+  # The propensity score and the censoring survival are each bounded below
+  # by control$min_nuisance (as contmle()'s cut.off.cens), so that h stays
+  # finite also when a fitted censoring hazard explodes.
+  m <- control$min_nuisance
+  surv.c[is.nan(surv.c)] <- 0   # an infinite hazard times a zero increment
+  truncated <- c(g = mean(g.a < m), surv_c = mean(surv.c < m))
+  h <- 1 / (pmax(g.a, m) * pmax(surv.c, m))
   if (is.finite(control$truncate_weights)) {
     h <- pmin(h, control$truncate_weights)
   }
@@ -132,7 +138,8 @@
     id = run, time = tl[["time"]], first = first, last = last, start = start,
     at.risk = as.numeric(tl[["time"]] <= tl[["final.time"]]),
     P = P, dN = dN, causes = causes, h = h,
-    w = as.numeric(observed.a & uncensored) * h,
+    w = ifelse(observed.a & uncensored, h, 0),
+    truncated = truncated,
     n = length(unique(run)), tau = initial_fit$tau
   )
 }
@@ -390,7 +397,9 @@
         converged = pick(conv),
         eic_solved_at = pick(lapply(st, function(s) abs(pn_of(s)))),
         se_initial = pick(se.init),
-        band_quantile = band
+        band_quantile = band,
+        truncated = stats::setNames(lapply(setups, `[[`, "truncated"),
+                                    if (K > 1) arm.names else NULL)
       )
     ),
     class = "tmle_baseline"
