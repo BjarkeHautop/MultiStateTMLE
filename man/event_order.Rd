@@ -46,8 +46,9 @@ individual keep their order in \code{data}. Events after an individual's first
 terminal event or censoring, in the new order, are dropped, such as a
 treatment started on the day of death when death comes first.
 
-With \code{unit}, give \code{tau} on the grid, as a whole number of cells, so that
-events in the last cell before \code{tau} are counted.
+With \code{unit}, the time horizon \code{tau} of \code{\link[=fit_initial]{fit_initial()}} is also a cell
+boundary: the cell containing \code{tau} is split there, so that rounding
+never moves an event from after \code{tau} to before it, or the reverse.
 }
 \examples{
 # Within a day: a covariate change first, then death, then the start or

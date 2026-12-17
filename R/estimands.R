@@ -168,5 +168,26 @@ print.tmle_target <- function(x, ...) {
       "."
     )
   }
+  .assert_not_dropped(target$processes, initial_fit, paste0("`", name, "`"))
   invisible(target)
+}
+
+# Processes that fit_initial() dropped from the state space (HAL selected
+# none of their basis functions, and hal_control$drop allowed it) can't be
+# a target, an exposure or intervened on: whether they have happened is not
+# tracked.
+.assert_not_dropped <- function(processes, initial_fit, what) {
+  dropped <- intersect(processes, initial_fit$hal_dropped)
+  if (length(dropped) > 0) {
+    stop(
+      what,
+      " uses ",
+      paste(dropped, collapse = ", "),
+      ", which is not tracked in the state space: HAL selected none of its ",
+      "basis functions and hal_control$drop allowed it to be dropped. Refit ",
+      "without it in hal_control$drop.",
+      call. = FALSE
+    )
+  }
+  invisible(TRUE)
 }

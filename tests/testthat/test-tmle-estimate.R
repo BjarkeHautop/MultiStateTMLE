@@ -22,7 +22,7 @@ test_that("tmle_estimate() returns the estimate and diagnostics", {
   expect_length(est$eic$death, length(unique(illness_death$id)))
   expect_named(
     est$checks,
-    c("iter", "eic_solved_at", "converged", "weights", "n_truncated", "ess")
+    c("iter", "eic_solved_at", "se_initial", "converged", "weights", "n_truncated", "ess")
   )
   expect_true(est$checks$converged)
   weights <- est$checks$weights
@@ -423,4 +423,57 @@ test_that("a one-jump target not possible at baseline has an eic for everyone", 
     est$estimate$estimate,
     tolerance = 0.01
   )
+})
+
+test_that("a failed default targeting step falls back to target_by_state", {
+  fit <- fixture.fit(150)
+  iv <- scale_intensity(illness = 0.5)
+  # conv_const tiny and one step: the default step cannot converge, so the
+  # fallback runs; whichever attempt is kept, the result is finite.
+  ctl <- list(max_iter = 1, conv_const = 1e-12)
+  est <- suppressWarnings(tmle_estimate(fit, risk(death), iv, control = ctl))
+  expect_true(is.finite(est$estimate$estimate[1]))
+  # Without the fallback, the same call keeps the default step.
+  off <- suppressWarnings(tmle_estimate(
+    fit, risk(death), iv,
+    control = c(ctl, list(fallback_by_state = FALSE))
+  ))
+  expect_null(off$checks$fallback)
+  # When the default step converges, nothing changes.
+  a <- tmle_estimate(fit, risk(death), iv)
+  b <- tmle_estimate(fit, risk(death), iv, control = list(fallback_by_state = FALSE))
+  expect_equal(a$estimate, b$estimate)
+  expect_null(a$checks$fallback)
+})
+
+test_that("the fallback rescues a step that errors", {
+  fit <- fixture.fit(150)
+  iv <- scale_intensity(illness = 0.5)
+  # An error in the first attempt only: the second (target_by_state) runs.
+  calls <- 0
+  real <- .tmle_fixed_once
+  local_mocked_bindings(.tmle_fixed_once = function(...) {
+    calls <<- calls + 1
+    args <- list(...)
+    if (!isTRUE(args[[6]]$target_by_state)) stop("non-finite value for `x[1]`")
+    real(...)
+  })
+  est <- tmle_estimate(fit, risk(death), iv)
+  expect_true(is.finite(est$estimate$estimate[1]))
+  expect_match(est$checks$fallback[["death"]], "failed: non-finite")
+  expect_equal(calls, 2)
+})
+
+test_that("target_by_state defaults to TRUE for HAL fits only", {
+  ctl <- .tmle_control(list())
+  expect_null(ctl$target_by_state)
+  cox <- list(hal_fits = list())
+  hal <- list(hal_fits = list(death = structure(list(), class = "hal_fit")))
+  expect_false(.resolve_target_by_state(ctl, cox)$target_by_state)
+  expect_true(.resolve_target_by_state(ctl, hal)$target_by_state)
+  # the analytic derivative does not support it
+  an <- .tmle_control(list(derivative = "analytic"))
+  expect_false(.resolve_target_by_state(an, hal)$target_by_state)
+  # given explicitly, it is kept
+  expect_false(.resolve_target_by_state(.tmle_control(list(target_by_state = FALSE)), hal)$target_by_state)
 })

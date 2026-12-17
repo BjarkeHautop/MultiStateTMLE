@@ -29,8 +29,22 @@
 #'     `block_size` consecutive time points. `1` gives the exact integral of
 #'     the estimated risk; the computation time is roughly proportional to
 #'     `1 / block_size`.
-#'   * `target_by_state` (`FALSE`): if `TRUE`, use state-specific clever
-#'     covariates in the targeting step.
+#'   * `target_by_state` (`NULL`): if `TRUE`, use state-specific clever
+#'     covariates in the targeting step (hazards times exp(eps * clever),
+#'     whose score is monotone in eps). `NULL` gives `TRUE` when the
+#'     initial fit has HAL hazards and `FALSE` otherwise (and `FALSE` with
+#'     `derivative = "analytic"` or `"both"`).
+#'   * `fallback_by_state` (`TRUE`): if the default targeting step fails
+#'     (an error, no convergence in `max_iter` steps, or a degenerate jump:
+#'     the standard error grows more than 3-fold over the targeting, or the
+#'     estimate moves more than 5 initial standard errors), redo the TMLE with
+#'     `target_by_state = TRUE` and keep it, unless it fails too and solves
+#'     the efficient influence curve equation worse. The default step multiplies the hazards
+#'     by one factor exp(eps), solved in closed form from a sum that contains
+#'     the signed clever covariate, which can be near zero; the state-specific
+#'     step exp(eps * clever) has a score that is monotone in eps. Not used
+#'     with `derivative = "analytic"`. `checks$fallback` records when the
+#'     fallback was used.
 #'   * `chunk_gb` (`1`): without parallel workers, the backward recursion
 #'     runs over blocks of whole individuals, one after the other, so that
 #'     its working memory does not grow with the sample size: blocks of
@@ -75,7 +89,8 @@
 #'   * `eic`: a list, named by target process, with the efficient influence
 #'     curve, one value per individual.
 #'   * `checks`: a list of diagnostics:
-#'     * `iter`, `eic_solved_at` and `converged`: vectors, named by target
+#'     * `iter`, `eic_solved_at`, `se_initial` (the standard error at the
+#'       first targeting step) and `converged`: vectors, named by target
 #'       process, of the number of iterations, the absolute mean of the
 #'       efficient influence curve, and whether the iterations converged. A
 #'       warning is given if they did not. Each iteration checks convergence
@@ -179,7 +194,7 @@ tmle_estimate <- function(
   .assert_target(target, initial_fit)
   .assert_intervention(intervention, initial_fit)
   .assert_a(a, initial_fit)
-  control <- .tmle_control(control)
+  control <- .resolve_target_by_state(.tmle_control(control), initial_fit)
   .assert_reduced_weights(control, initial_fit, a)
   checkmate::assert_flag(verbose)
 
@@ -225,9 +240,97 @@ tmle_estimate <- function(
 }
 
 # The TMLE of `target` for the single target process `process` under the
-# fixed intervention `intervention` (scale_intensity() or NULL). Returns a
-# list with elements estimate, initial_estimate, method, eic and checks.
+# fixed intervention `intervention` (scale_intensity() or NULL), with the
+# fallback of control$fallback_by_state: if the default targeting step
+# fails (an error, no convergence, or a degenerate jump of the estimate or
+# its standard error), the TMLE is redone with target_by_state = TRUE and
+# kept unless it fails too and solves the equation worse. The warnings of
+# the attempt that is not kept are dropped.
 .tmle_fixed <- function(
+  initial_fit,
+  process,
+  target,
+  intervention,
+  a,
+  control,
+  verbose,
+  derivative = NULL
+) {
+  attempt <- function(ctl) {
+    warns <- list()
+    fit <- tryCatch(
+      withCallingHandlers(
+        .tmle_fixed_once(
+          initial_fit, process, target, intervention, a, ctl, verbose,
+          derivative
+        ),
+        warning = function(w) {
+          warns[[length(warns) + 1]] <<- w
+          invokeRestart("muffleWarning")
+        }
+      ),
+      error = function(e) e
+    )
+    list(fit = fit, warnings = warns)
+  }
+  failed <- function(fit) {
+    if (inherits(fit, "error")) {
+      return(TRUE)
+    }
+    if (!isTRUE(control$one_step) && !all(fit$checks$converged)) {
+      return(TRUE)
+    }
+    # A degenerate jump: the targeting moved far from where it started.
+    se0 <- fit$checks$se_initial
+    if (is.null(se0) || !all(is.finite(se0)) || any(se0 <= 0)) {
+      return(FALSE)
+    }
+    se1 <- fit$estimate$se
+    moved <- abs(fit$estimate$estimate - fit$initial_estimate)
+    any(!is.finite(se1)) || any(se1 > 3 * se0) || any(moved > 5 * se0)
+  }
+  emit <- function(res) {
+    for (w in res$warnings) warning(w)
+    if (inherits(res$fit, "error")) stop(res$fit)
+    res$fit
+  }
+  first <- attempt(control)
+  if (!failed(first$fit) || isTRUE(control$target_by_state) ||
+    !isTRUE(control$fallback_by_state) || !is.null(derivative)) {
+    return(emit(first))
+  }
+  if (verbose) {
+    message("Default targeting step failed; redoing with target_by_state = TRUE.")
+  }
+  second <- attempt(utils::modifyList(control, list(target_by_state = TRUE)))
+  # Keep the second unless it fails too and solves the equation worse.
+  keep.second <- !inherits(second$fit, "error") && (
+    inherits(first$fit, "error") || !failed(second$fit) ||
+      max(second$fit$checks$eic_solved_at) < max(first$fit$checks$eic_solved_at)
+  )
+  if (!keep.second) {
+    return(emit(first))
+  }
+  second$fit$checks$fallback <- stats::setNames(
+    paste0(
+      "target_by_state (default step ",
+      if (inherits(first$fit, "error")) {
+        paste0("failed: ", conditionMessage(first$fit))
+      } else {
+        paste0(
+          "did not converge or jumped; mean of the EIC ",
+          signif(max(first$fit$checks$eic_solved_at), 3),
+          ", SE ", signif(max(first$fit$estimate$se), 3)
+        )
+      },
+      ")"
+    ),
+    process
+  )
+  emit(second)
+}
+
+.tmle_fixed_once <- function(
   initial_fit,
   process,
   target,
@@ -241,7 +344,7 @@ tmle_estimate <- function(
 
   one_step <- control$one_step
   block_size <- control$block_size
-  target_by_state <- control$target_by_state
+  target_by_state <- isTRUE(control$target_by_state)
   conv_const <- control$conv_const
   max_iter <- control$max_iter
   min_iter <- control$min_iter
@@ -817,6 +920,7 @@ tmle_estimate <- function(
     checks = list(
       iter = stats::setNames(iter, target.name),
       eic_solved_at = stats::setNames(abs(mean(eic)), target.name),
+      se_initial = stats::setNames(se.init, target.name),
       converged = stats::setNames(converged, target.name),
       weights = weights,
       n_truncated = n.truncated,
@@ -839,7 +943,7 @@ tmle_estimate <- function(
     fit$initial_estimate
   }))
   out$eic <- unlist(lapply(fits, function(fit) fit$eic), recursive = FALSE)
-  for (check in c("iter", "eic_solved_at", "converged")) {
+  for (check in c("iter", "eic_solved_at", "se_initial", "converged", "fallback")) {
     out$checks[[check]] <- unlist(lapply(fits, function(fit) {
       fit$checks[[check]]
     }))

@@ -10,7 +10,8 @@
 .tmle_control_defaults <- list(
   one_step = FALSE,
   block_size = 10,
-  target_by_state = FALSE,
+  target_by_state = NULL,
+  fallback_by_state = TRUE,
   conv_const = 1,
   max_iter = 10,
   min_iter = 0,
@@ -35,7 +36,12 @@
   )
   checkmate::assert_flag(
     control$target_by_state,
+    null.ok = TRUE,
     .var.name = "control$target_by_state"
+  )
+  checkmate::assert_flag(
+    control$fallback_by_state,
+    .var.name = "control$fallback_by_state"
   )
   checkmate::assert_number(
     control$conv_const,
@@ -79,27 +85,59 @@
 }
 
 # Defaults for the `hal_control` argument of fit_initial().
+# See the HAL section of fit_initial() and R/fit-initial-hal.R.
 .hal_control_defaults <- list(
-  cut_time = 35,
+  # basis
+  cut_time = 20,
+  events_per_time_knot = 10,
   cut_one_way = 15,
-  cut_tk = 3,
-  cut_tk_values = NULL,
-  two_way = NULL,
-  reduce_nk = 0.025,
-  sl = NULL,
+  knots = list(),
+  two_way = "time",
+  cut_two_way = 5,
   screen_two_way = FALSE,
-  lambda_cvs = c(
+  max_count = 5,
+  cut_tk = 10,
+  support = 0.01,
+  reduce_states = TRUE,
+  drop = NULL,
+  # penalty
+  penalize_time = 0,
+  penalize_treatment = FALSE,
+  npenalize_vars = NULL,
+  standardize = TRUE,
+  lambda = c(
     (9:1) / 10,
     (9:2) / 10^2,
     seq(1 / 10^2, 1 / 10^5, length = 100)
   ),
-  event_dependent_cv = FALSE,
-  npenalize_vars = NULL,
+  maxit = 10000,
+  max_gb = 8,
+  # cross-validation
   v_folds = 10,
+  event_dependent_cv = FALSE,
+  reduce_seed_dependence = 1,
   seed = NULL,
-  reduce_seed_dependence = FALSE,
-  penalize_time = FALSE,
-  verbose = FALSE
+  library = NULL
+)
+
+# Named HAL variants, usable as entries of hal_control$library (chosen by
+# cross-validation for each process), after make.hal() of the old
+# prepare.initial():
+# * complexity levels of the one-way basis and the counts: "low", "medium",
+#   "high" (the old components' complexity: 10, 20, 35 knots per covariate;
+#   counts up to 1, 3, 10), with the default products (time x each variable);
+# * the old named specifications: "default" (medium, with products of time
+#   with the history and the treatment and of pairs of baseline covariates,
+#   10 knots each: two_way = "history"), "no.interactions" (medium, no
+#   products) and "baseline" (no basis from the counts: max_count = 0, no
+#   products).
+.hal_presets <- list(
+  low = list(cut_one_way = 10, max_count = 1),
+  medium = list(cut_one_way = 20, max_count = 3),
+  high = list(cut_one_way = 35, max_count = 10),
+  default = list(cut_one_way = 20, max_count = 3, two_way = "history", cut_two_way = 10),
+  no.interactions = list(cut_one_way = 20, max_count = 3, two_way = NULL),
+  baseline = list(cut_one_way = 20, max_count = 0, two_way = NULL)
 )
 
 # Bring one entry of .fit_initial_impl()'s `fit_types`,
@@ -229,4 +267,16 @@
 # Whether a tmle_estimate() fit is under a calibrate() intervention.
 .is_calibrated <- function(fit) {
   !is.null(fit$intervention) && fit$intervention$type == "calibrate"
+}
+
+# control$target_by_state NULL (the default): TRUE if the initial fit has
+# HAL hazards (with HAL, the default step's single factor exp(eps) can
+# converge to a degenerate fit), FALSE otherwise, and FALSE with the
+# analytic derivative, which it does not support.
+.resolve_target_by_state <- function(control, initial_fit) {
+  if (is.null(control$target_by_state)) {
+    control$target_by_state <- length(initial_fit$hal_fits) > 0 &&
+      !control$derivative %in% c("analytic", "both")
+  }
+  control
 }

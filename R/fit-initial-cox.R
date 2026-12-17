@@ -100,10 +100,20 @@
   out <- numeric(length(dhazard))
   rows <- which(at.risk)
   if (length(rows) > 0) {
-    lp <- predict(fit, newdata = newdata[rows, ], type = "lp")
+    lp <- .linear_predictor(fit, newdata[rows, ])
     out[rows] <- dhazard[rows] * exp(lp)
   }
   out
+}
+
+# The linear predictor of a hazard fit on `newdata`: the Cox linear
+# predictor, or the log-intensity of a HAL fit (whose dhazard is the width
+# of the time grid).
+.linear_predictor <- function(fit, newdata) {
+  if (inherits(fit, "hal_fit")) {
+    return(.hal_lp(fit, newdata))
+  }
+  predict(fit, newdata = newdata, type = "lp")
 }
 
 # A Cox fit without the environment its formula was built in, which holds

@@ -73,6 +73,9 @@ as.matrix.state_hazard <- function(x, ...) {
 # depend on: the variables of its terms. NULL (all of them) if the terms
 # can't be read.
 .model_state_vars <- function(fit, state.vars) {
+  if (inherits(fit, "hal_fit")) {
+    return(.hal_state_vars(fit, state.vars))
+  }
   vars <- tryCatch(
     all.vars(stats::delete.response(stats::terms(fit))),
     error = function(e) NULL
