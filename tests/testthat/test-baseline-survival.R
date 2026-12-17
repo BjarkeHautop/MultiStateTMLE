@@ -162,3 +162,25 @@ test_that("an exploding censoring hazard gives bounded weights, not NaN", {
   ok <- tmle_estimate(baseline.fit(), risk(death), a = 1, times = 1)
   expect_equal(unname(ok$checks$truncated[[1]]), c(0, 0))
 })
+
+test_that("the one-step TMLE: weighted norms, the step guard and moved_se", {
+  fit <- baseline.fit()
+  times <- c(0.5, 1)
+  ests <- lapply(c("Sigma", "sigma", "none"), function(w)
+    tmle_estimate(fit, risk(illness, death), a = 1, times = times,
+                  control = list(targeting = "one_step_tmle", weighted_norm = w)))
+  for (e in ests) {
+    expect_true(all(e$checks$converged))
+    expect_true(all(abs(e$checks$moved_se) < 2))
+  }
+  # the three norms reach estimates within a fraction of an SE of each other
+  d <- abs(ests[[1]]$estimate$estimate - ests[[3]]$estimate$estimate) / ests[[1]]$estimate$se
+  expect_true(all(d < 0.5))
+  # with max_jump = 0 no step can be taken: the initial estimates, not converged
+  e0 <- suppressWarnings(tmle_estimate(fit, risk(illness, death), a = 1, times = times,
+                                       control = list(targeting = "one_step_tmle", max_jump = 0,
+                                                      max_steps = 20)))
+  expect_equal(unname(e0$estimate$estimate), unname(e0$initial_estimate), tolerance = 1e-12)
+  expect_error(tmle_estimate(fit, risk(death), a = 1, times = 1,
+                             control = list(targeting = "one_step_tmle", weighted_norm = "x")))
+})

@@ -78,8 +78,19 @@
 #'     universal least favorable submodel in small steps (Rytgaard and van
 #'     der Laan). Only in the baseline setting (see Baseline setting).
 #'   * `step_size` (`0.1`), `max_steps` (`500`): the first step and the most
-#'     steps of `"one_step_tmle"`; a step that does not lower the norm of
-#'     the mean of the efficient influence curves is halved.
+#'     steps of `"one_step_tmle"`. A step that does not lower the norm of
+#'     the means of the efficient influence curves, or that moves any
+#'     estimate by more than `max_jump` (`0.5`) initial standard errors, is
+#'     halved; after a step that is taken, the next is `step_growth`
+#'     (`1.25`) times larger, up to 10 x `step_size`.
+#'   * `weighted_norm` (`"Sigma"`): the norm of `"one_step_tmle"`:
+#'     `"Sigma"`, weighted by the inverse covariance of the initial
+#'     efficient influence curves (as `weighted.norm = "Sigma"` of the
+#'     web-appendix code), so that targets with small variance do not
+#'     steer the direction; `"sigma"`, each target weighted by its inverse
+#'     variance; `"none"`, the Euclidean norm. `checks$moved_se` gives how
+#'     far each estimate moved from the initial one, in initial standard
+#'     errors.
 #'   * `band_draws` (`10000`): draws for the simultaneous intervals over the
 #'     targets in the baseline setting.
 #'   * `min_nuisance` (`1e-3`): in the baseline setting, the propensity

@@ -25,6 +25,9 @@
   targeting = "iterative",
   step_size = 0.1,
   max_steps = 500,
+  weighted_norm = "Sigma",
+  step_growth = 1.25,
+  max_jump = 0.5,
   band_draws = 10000,
   min_nuisance = 1e-3
 )
@@ -76,6 +79,11 @@
                            .var.name = "control$step_size")
   checkmate::assert_count(control$max_steps, positive = TRUE,
                           .var.name = "control$max_steps")
+  checkmate::assert_choice(control$weighted_norm, c("Sigma", "sigma", "none"),
+                           .var.name = "control$weighted_norm")
+  checkmate::assert_number(control$step_growth, lower = 1, finite = TRUE,
+                           .var.name = "control$step_growth")
+  checkmate::assert_number(control$max_jump, lower = 0, .var.name = "control$max_jump")
   checkmate::assert_count(control$band_draws, positive = TRUE,
                           .var.name = "control$band_draws")
   checkmate::assert_number(control$min_nuisance, lower = 0, upper = 1,

@@ -258,37 +258,71 @@
   if (identical(control$targeting, "one_step_tmle")) {
     #-- all targets (of all arms) together, in small steps along the
     #-- universal least favorable submodel; one norm over all arms, each
-    #-- arm's hazards moved in the direction of its own targets
+    #-- arm's hazards moved in the direction of its own targets.
+    #-- Norm: with weighted_norm = "Sigma" (default), sqrt(Pn' S^-1 Pn) with
+    #-- S the covariance of the initial EICs, so that targets with small
+    #-- variance (rare causes, early times) do not steer the direction
+    #-- (contmle's weighted.norm = "Sigma"); "sigma": each Pn divided by its
+    #-- variance; "none": the Euclidean norm.
     P <- lapply(setups, `[[`, "P")
     step <- control$step_size
-    norm_of <- function(st) sqrt(sum(unlist(lapply(st, pn_of))^2))
+    eic0 <- do.call(cbind, lapply(st, function(s) do.call(cbind, lapply(s, `[[`, "eic"))))
+    W <- switch(control$weighted_norm,
+                none = diag(ncol(eic0)),
+                sigma = diag(1 / pmax(colMeans(eic0^2), 1e-12), ncol(eic0)),
+                Sigma = {
+                  S <- crossprod(eic0) / n
+                  Si <- tryCatch(solve(S), error = function(e) NULL)
+                  if (is.null(Si)) {
+                    Si <- solve(S + diag(1e-6 * max(diag(S)), ncol(S)))
+                    warning("The covariance of the efficient influence curves was singular; ",
+                            "a small ridge was added for the weighted norm.", call. = FALSE)
+                  }
+                  Si
+                })
+    pn_all <- function(st) unlist(lapply(st, pn_of))
+    norm_of <- function(st) { p <- pn_all(st); sqrt(max(0, sum(p * (W %*% p)))) }
+    psi_all <- function(st) unlist(lapply(st, function(s) vapply(s, `[[`, numeric(1), "psi")))
+    se0 <- unlist(se.init)
     norm <- norm_of(st)
     steps <- 0L
+    halvings <- 0L
     converged <- solved_all(st)
     while (!converged && steps < control$max_steps) {
+      wp <- as.numeric(W %*% pn_all(st))
+      offset <- 0L
       P.new <- st.new <- vector("list", K)
       for (k in seq_len(K)) {
-        pn <- pn_of(st[[k]])
-        direction <- Reduce(`+`, lapply(seq_along(st[[k]]), function(t) st[[k]][[t]]$clever * pn[t])) / norm
+        idx <- offset + seq_along(st[[k]])
+        offset <- offset + length(st[[k]])
+        direction <- Reduce(`+`, lapply(seq_along(st[[k]]), function(t)
+          st[[k]][[t]]$clever * wp[idx[t]])) / norm
         P.new[[k]] <- .baseline_fluctuate(P[[k]], step * setups[[k]]$h * direction)
         st.new[[k]] <- .baseline_state(setups[[k]], P.new[[k]], targets, time.rows)
       }
       norm.new <- norm_of(st.new)
       steps <- steps + 1L
-      if (norm.new > norm) {
-        # overshot: a smaller step from the same point
+      # a step is taken only if it lowers the norm and moves no estimate by
+      # more than max_jump initial SEs (no collapse of a hazard in one step)
+      jump <- max(abs(psi_all(st.new) - psi_all(st)) / pmax(se0, 1e-12))
+      if (!is.finite(norm.new) || norm.new > norm || jump > control$max_jump) {
         step <- step / 2
+        halvings <- halvings + 1L
         if (step < 1e-8) break
         next
       }
       P <- P.new; st <- st.new; norm <- norm.new
       converged <- solved_all(st)
+      # after a successful step, a somewhat larger one (at most 10 x the first)
+      step <- min(step * control$step_growth, 10 * control$step_size)
       if (verbose && steps %% 10 == 0) {
-        message("one-step TMLE, step ", steps, ": ||P_n D*|| = ", signif(norm, 3))
+        message("one-step TMLE, step ", steps, ": norm ", signif(norm, 3), ", step size ", signif(step, 3))
       }
     }
     iter <- lapply(seq_len(K), function(k) stats::setNames(rep(steps, nrow(targets)), targets$label))
-    conv <- lapply(seq_len(K), function(k) stats::setNames(rep(converged, nrow(targets)), targets$label))
+    conv <- lapply(seq_len(K), function(k) {
+      stats::setNames(abs(pn_of(st[[k]])) <= crit[[k]], targets$label)
+    })
     method <- "one_step_tmle"
   } else {
     #-- each target on its own: one eps per cause from its score
@@ -397,6 +431,7 @@
         converged = pick(conv),
         eic_solved_at = pick(lapply(st, function(s) abs(pn_of(s)))),
         se_initial = pick(se.init),
+        moved_se = pick(lapply(seq_len(K), function(k) (psi[[k]] - psi.init[[k]]) / se.init[[k]])),
         band_quantile = band,
         truncated = stats::setNames(lapply(setups, `[[`, "truncated"),
                                     if (K > 1) arm.names else NULL)
