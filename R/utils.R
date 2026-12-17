@@ -27,6 +27,7 @@
   max_steps = 500,
   weighted_norm = "Sigma",
   sigma_floor = 1e-3,
+  not_converged = "warn",
   line_search = FALSE,
   skip_solved = FALSE,
   step_growth = 1.25,
@@ -88,6 +89,8 @@
   checkmate::assert_flag(control$skip_solved, .var.name = "control$skip_solved")
   checkmate::assert_number(control$sigma_floor, lower = 0, upper = 1,
                            .var.name = "control$sigma_floor")
+  checkmate::assert_choice(control$not_converged, c("warn", "error", "na"),
+                           .var.name = "control$not_converged")
   checkmate::assert_number(control$step_growth, lower = 1, finite = TRUE,
                            .var.name = "control$step_growth")
   checkmate::assert_number(control$max_jump, lower = 0, .var.name = "control$max_jump")

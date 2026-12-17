@@ -109,6 +109,14 @@
 #'     their tiny differences. `0` is the plain inverse.
 #'     `checks$norm_condition` gives the condition number and how many
 #'     eigenvalues were bounded.
+#'   * `not_converged` (`"warn"`): in the baseline setting, what to do when
+#'     the targeting does not solve the efficient influence curve equation
+#'     of a target: `"warn"`, a warning; `"error"`, stop; `"na"`, a warning
+#'     and `NA` for its estimate, standard error and intervals (and for the
+#'     contrasts of that target). The estimate table always has the columns
+#'     `converged` and `unsolved_se`, the mean of the efficient influence
+#'     curve in standard errors: to first order how far the estimate can be
+#'     off because the equation is not solved.
 #'   * `band_draws` (`10000`): draws for the simultaneous intervals over the
 #'     targets in the baseline setting.
 #'   * `min_nuisance` (`1e-3`): in the baseline setting, the propensity

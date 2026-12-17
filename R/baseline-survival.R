@@ -434,9 +434,24 @@
   arm.names <- if (is.null(a)) "" else paste0("a=", a)
   prefix <- function(k) if (K > 1) paste0(arm.names[k], ":") else ""
   all.conv <- unlist(lapply(seq_len(K), function(k) stats::setNames(conv[[k]], paste0(prefix(k), names(conv[[k]])))))
+  #-- how far each target is from solved: |Pn D*| in standard errors, which
+  #-- to first order is how far its estimate can be off because of it
+  unsolved <- lapply(seq_len(K), function(k) {
+    e <- do.call(cbind, lapply(st[[k]], `[[`, "eic"))
+    abs(colMeans(e)) / pmax(sqrt(colMeans(e^2) / n), 1e-300)
+  })
+  all.unsolved <- unlist(unsolved)
   if (!all(all.conv)) {
-    warning("The targeting did not solve the efficient influence curve equation for: ",
-            paste(names(all.conv)[!all.conv], collapse = ", "), ".", call. = FALSE)
+    msg <- paste0("The targeting did not solve the efficient influence curve equation for: ",
+                  paste0(names(all.conv)[!all.conv], " (", signif(all.unsolved[!all.conv], 2), " SE)",
+                         collapse = ", "),
+                  ". Their estimates can be off by about that much; ",
+                  "see the columns converged and unsolved_se.")
+    switch(control$not_converged,
+           warn = warning(msg, call. = FALSE),
+           error = stop(msg, call. = FALSE),
+           na = warning(msg, " Their estimates are set to NA (control$not_converged = \"na\").",
+                        call. = FALSE))
   }
 
   z <- stats::qnorm(0.975)
@@ -452,7 +467,8 @@
   est <- rbindlist(lapply(seq_len(K), function(k) {
     out <- data.table(
       target = targets$label, cause = targets$cause, time = targets$time,
-      estimate = psi[[k]], se = sqrt(colMeans(eic[[k]]^2) / n)
+      estimate = psi[[k]], se = sqrt(colMeans(eic[[k]]^2) / n),
+      converged = unname(conv[[k]]), unsolved_se = unname(unsolved[[k]])
     )
     if (K > 1) out[, a := a[k]]
     out
@@ -480,6 +496,17 @@
       one.contrast(paste0("risk difference (", arm.names[1], " - ", arm.names[2], ")"), p1 - p0, ic.rd),
       one.contrast(paste0("risk ratio (", arm.names[1], " / ", arm.names[2], ")"), p1 / p0, ic.rr)
     )
+  }
+
+  #-- not_converged = "na": no numbers for the targets not solved (in a
+  #-- contrast, if not solved in either arm)
+  if (!all(all.conv) && identical(control$not_converged, "na")) {
+    num <- c("estimate", "se", "lower", "upper", "lower_band", "upper_band")
+    est[converged == FALSE, (num) := NA_real_]
+    if (!is.null(contrasts)) {
+      bad <- targets$label[!(conv[[1]] & conv[[2]])]
+      contrasts[target %in% bad, (num) := NA_real_]
+    }
   }
 
   pick <- function(x) if (K > 1) stats::setNames(unlist(x), colnames(eic.all)) else
@@ -549,6 +576,12 @@ print.tmle_baseline <- function(x, ...) {
   cat("\nTargeting: ", if (all(x$checks$converged)) "converged" else "NOT converged",
       " (", if (x$method == "one_step_tmle") paste(x$checks$iter[1], "steps") else
         paste("at most", max(x$checks$iter), "iterations"), ")\n", sep = "")
+  if (!all(x$checks$converged)) {
+    bad <- !x$checks$converged
+    cat("  NOT SOLVED: ", paste0(names(x$checks$converged)[bad], " (",
+                                 signif(x$estimate$unsolved_se[bad], 2), " SE)", collapse = ", "),
+        "\n  Their estimates can be off by about that many standard errors.\n", sep = "")
+  }
   invisible(x)
 }
 

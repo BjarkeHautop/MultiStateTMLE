@@ -239,3 +239,26 @@ test_that("the Sigma norm with a floor on its eigenvalues (sigma_floor)", {
   expect_error(tmle_estimate(fit, risk(death), a = 1, times = 1,
                              control = list(targeting = "one_step_tmle", sigma_floor = 2)))
 })
+
+test_that("targets not solved are visible: converged, unsolved_se and not_converged", {
+  fit <- baseline.fit()
+  times <- c(0.5, 1)
+  ok <- tmle_estimate(fit, risk(illness, death), a = 1, times = times)
+  expect_true(all(c("converged", "unsolved_se") %in% names(ok$estimate)))
+  expect_true(all(ok$estimate$converged) && all(ok$estimate$unsolved_se <= 1 / log(fit$n) + 1e-12))
+  # the initial fit here already solves the default criterion, so a much
+  # stricter one (conv_const) with no step allowed (max_jump = 0): not solved
+  ctl <- list(targeting = "one_step_tmle", max_jump = 0, max_steps = 5, conv_const = 1e-6)
+  w <- suppressWarnings(tmle_estimate(fit, risk(illness, death), a = 1, times = times, control = ctl))
+  bad <- !w$estimate$converged
+  expect_true(any(bad))
+  expect_true(all(w$estimate$unsolved_se[bad] > 1e-6 / log(fit$n)))
+  expect_output(print(w), "NOT SOLVED")
+  expect_error(suppressWarnings(tmle_estimate(fit, risk(illness, death), a = 1, times = times,
+                                              control = c(ctl, not_converged = "error"))))
+  na <- suppressWarnings(tmle_estimate(fit, risk(illness, death), a = c(1, 0), times = times,
+                                       control = c(ctl, not_converged = "na")))
+  expect_true(all(is.na(na$estimate$estimate[!na$estimate$converged])))
+  expect_true(all(!is.na(na$estimate$estimate[na$estimate$converged])))
+  expect_true(any(is.na(na$contrasts$estimate)))
+})
