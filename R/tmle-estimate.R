@@ -89,7 +89,8 @@
 #'   * `eic`: a list, named by target process, with the efficient influence
 #'     curve, one value per individual.
 #'   * `checks`: a list of diagnostics:
-#'     * `iter`, `eic_solved_at` and `converged`: vectors, named by target
+#'     * `iter`, `eic_solved_at`, `se_initial` (the standard error at the
+#'       first targeting step) and `converged`: vectors, named by target
 #'       process, of the number of iterations, the absolute mean of the
 #'       efficient influence curve, and whether the iterations converged. A
 #'       warning is given if they did not. Each iteration checks convergence
@@ -942,7 +943,7 @@ tmle_estimate <- function(
     fit$initial_estimate
   }))
   out$eic <- unlist(lapply(fits, function(fit) fit$eic), recursive = FALSE)
-  for (check in c("iter", "eic_solved_at", "converged", "fallback")) {
+  for (check in c("iter", "eic_solved_at", "se_initial", "converged", "fallback")) {
     out$checks[[check]] <- unlist(lapply(fits, function(fit) {
       fit$checks[[check]]
     }))
