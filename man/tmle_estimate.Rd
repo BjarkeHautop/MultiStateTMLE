@@ -10,7 +10,8 @@ tmle_estimate(
   intervention = NULL,
   a = NULL,
   control = list(),
-  verbose = FALSE
+  verbose = FALSE,
+  times = NULL
 )
 }
 \arguments{
@@ -24,7 +25,9 @@ more processes, each estimated separately under the same intervention.}
 
 \item{a}{Optional baseline treatment value (\code{0} or \code{1}) to intervene on.
 Must be one of the \code{arms} prepared by \code{\link[=fit_initial]{fit_initial()}}. Without it, each
-individual keeps their observed treatment.}
+individual keeps their observed treatment.
+In the baseline setting (see Baseline setting), \code{a = c(1, 0)} estimates
+both arms together, with their risk difference and risk ratio.}
 
 \item{control}{A named list of settings for how the estimate is
 computed:
@@ -78,9 +81,70 @@ weights of the intervention are truncated. \code{Inf} is no truncation.
 clever weights prepared by \code{\link[=fit_initial]{fit_initial()}} with its
 \code{control$reduced_weights} (see Reduced weights there) in place of the
 censoring and treatment weights. With a \code{treatment_model}, needs \code{a}.
+\item \code{targeting} (\code{"iterative"}): \code{"one_step_tmle"} targets all risks of
+\code{target} (each cause, and each of \code{times}) together, along the
+universal least favorable submodel in small steps (Rytgaard and van
+der Laan). Only in the baseline setting (see Baseline setting).
+\item \code{step_size} (\code{0.1}), \code{max_steps} (\code{500}): the first step and the most
+steps of \code{"one_step_tmle"}. A step that does not lower the norm of
+the means of the efficient influence curves, or that moves any
+estimate by more than \code{max_jump} (\code{0.5}) initial standard errors, is
+halved; after a step that is taken, the next is \code{step_growth}
+(\code{1.25}) times larger, up to 10 x \code{step_size}.
+\item \code{line_search} (\code{FALSE}): if \code{TRUE}, \code{"one_step_tmle"} takes, along
+each direction, the step that minimizes the norm (with
+\code{\link[stats:optimize]{stats::optimize()}}, at most 10 x \code{step_size} and within
+\code{max_jump}) and then recomputes the direction, instead of small
+steps. \code{max_steps} then bounds the number of evaluations of the
+norm; \code{checks$evaluations} reports how many were used.
+\item \code{skip_solved} (\code{FALSE}): if \code{TRUE}, \code{"one_step_tmle"} moves only in
+the directions of the targets not yet solved: the solved ones get a
+zero mean in the direction (Appendix D of Rytgaard and van der Laan),
+while each step must still lower the norm over all targets.
+\item \code{weighted_norm} (\code{"Sigma"}): the norm of \code{"one_step_tmle"}:
+\code{"Sigma"}, weighted by the inverse covariance of the initial
+efficient influence curves (as \code{weighted.norm = "Sigma"} of the
+web-appendix code), so that targets with small variance do not
+steer the direction; \code{"sigma"}, each target weighted by its inverse
+variance; \code{"none"}, the Euclidean norm. \code{checks$moved_se} gives how
+far each estimate moved from the initial one, in initial standard
+errors.
+\item \code{sigma_floor} (\code{1e-3}): with \code{weighted_norm = "Sigma"}, the
+eigenvalues of the correlation matrix of the initial efficient
+influence curves are bounded below by \code{sigma_floor} times the
+largest before inverting, so that nearly identical targets (a cause
+with no events between two of \code{times}) do not make the norm steer by
+their tiny differences. \code{0} is the plain inverse.
+\code{checks$norm_condition} gives the condition number and how many
+eigenvalues were bounded.
+\item \code{not_converged} (\code{"warn"}): in the baseline setting, what to do when
+the targeting does not solve the efficient influence curve equation
+of a target: \code{"warn"}, a warning; \code{"error"}, stop; \code{"na"}, a warning
+and \code{NA} for its estimate, standard error and intervals (and for the
+contrasts of that target). The estimate table always has the columns
+\code{converged} and \code{unsolved_se}, the mean of the efficient influence
+curve in standard errors: to first order how far the estimate can be
+off because the equation is not solved.
+\item \code{positivity_bound} (\code{NULL}): in the baseline setting, a lower bound
+on the product g S_c of the propensity score and the censoring
+survival in the weights (each is also bounded by \code{min_nuisance});
+\code{"adaptive"} is 5 / (sqrt(n) log n). A warning is given when the
+weights are bounded for more than 1\% of the rows at risk, and
+\code{checks$truncated} gives the shares.
+\item \code{band_draws} (\code{10000}): draws for the simultaneous intervals over the
+targets in the baseline setting.
+\item \code{min_nuisance} (\code{1e-3}): in the baseline setting, the propensity
+score and the censoring survival are each bounded below by this (as
+\code{cut.off.cens} of the web-appendix code), so that the weights stay
+finite; the shares of rows bounded are in \code{checks$truncated}. \code{0}:
+no bound.
 }}
 
 \item{verbose}{Logical. If \code{TRUE}, print progress.}
+
+\item{times}{Optional increasing time points in \verb{(0, tau]} at which to
+estimate the risks of \code{target} together, in the baseline setting (see
+Baseline setting). \code{NULL} (default): at \code{tau}, as before.}
 }
 \value{
 An object of class \code{tmle_estimate}, a list with elements:
@@ -158,6 +222,27 @@ is chosen to bring an exposure to a given value. Under a calibrated
 intervention the target is a composite parameter, and its standard error
 accounts for the scaling being estimated.
 }
+\section{Baseline setting}{
+
+With only terminal events and censoring, and hazards that depend only on
+baseline covariates and treatment (no state variables, intermediate or
+recurrent processes, or processes as covariates), the risks have closed
+forms. \code{times} and \code{control$targeting = "one_step_tmle"} use them: the
+risks of all causes in \code{target} at all \code{times} come from one fit,
+targeted one by one (\code{"iterative"}) or together (\code{"one_step_tmle"}), with
+pointwise and simultaneous 95\% intervals (\code{lower_band}, \code{upper_band}).
+The result is a \code{tmle_baseline} object: \code{estimate} (a row per cause and
+time), \code{initial_estimate}, \code{eic} (individuals x targets) and \code{checks}.
+With \code{a = c(1, 0)}, both arms are estimated (the one-step TMLE moves the
+hazards of both arms with one norm over all their targets) and
+\code{contrasts} holds the risk difference and risk ratio (first minus, or
+over, second arm) for each cause and time, with standard errors from the
+EICs (delta method for the ratio) and simultaneous 95\% intervals over
+the causes and times of each contrast.
+Without \code{times} or \code{a = c(1, 0)} and with the default targeting,
+tmle_estimate() is unchanged.
+}
+
 \section{Parallel computation}{
 
 The per-individual computations run in parallel on the
