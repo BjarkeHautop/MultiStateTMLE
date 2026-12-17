@@ -463,3 +463,17 @@ test_that("the fallback rescues a step that errors", {
   expect_match(est$checks$fallback[["death"]], "failed: non-finite")
   expect_equal(calls, 2)
 })
+
+test_that("target_by_state defaults to TRUE for HAL fits only", {
+  ctl <- .tmle_control(list())
+  expect_null(ctl$target_by_state)
+  cox <- list(hal_fits = list())
+  hal <- list(hal_fits = list(death = structure(list(), class = "hal_fit")))
+  expect_false(.resolve_target_by_state(ctl, cox)$target_by_state)
+  expect_true(.resolve_target_by_state(ctl, hal)$target_by_state)
+  # the analytic derivative does not support it
+  an <- .tmle_control(list(derivative = "analytic"))
+  expect_false(.resolve_target_by_state(an, hal)$target_by_state)
+  # given explicitly, it is kept
+  expect_false(.resolve_target_by_state(.tmle_control(list(target_by_state = FALSE)), hal)$target_by_state)
+})

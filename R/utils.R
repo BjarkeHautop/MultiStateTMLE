@@ -10,7 +10,7 @@
 .tmle_control_defaults <- list(
   one_step = FALSE,
   block_size = 10,
-  target_by_state = FALSE,
+  target_by_state = NULL,
   fallback_by_state = TRUE,
   conv_const = 1,
   max_iter = 10,
@@ -36,6 +36,7 @@
   )
   checkmate::assert_flag(
     control$target_by_state,
+    null.ok = TRUE,
     .var.name = "control$target_by_state"
   )
   checkmate::assert_flag(
@@ -266,4 +267,16 @@
 # Whether a tmle_estimate() fit is under a calibrate() intervention.
 .is_calibrated <- function(fit) {
   !is.null(fit$intervention) && fit$intervention$type == "calibrate"
+}
+
+# control$target_by_state NULL (the default): TRUE if the initial fit has
+# HAL hazards (with HAL, the default step's single factor exp(eps) can
+# converge to a degenerate fit), FALSE otherwise, and FALSE with the
+# analytic derivative, which it does not support.
+.resolve_target_by_state <- function(control, initial_fit) {
+  if (is.null(control$target_by_state)) {
+    control$target_by_state <- length(initial_fit$hal_fits) > 0 &&
+      !control$derivative %in% c("analytic", "both")
+  }
+  control
 }
