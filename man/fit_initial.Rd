@@ -52,8 +52,7 @@ then be passed as \code{a} to \code{\link[=tmle_estimate]{tmle_estimate()}} and
 \item{state_variables}{A named list of \code{\link[=state_variable]{state_variable()}}s, variables
 tracked over the event history such as whether treatment is stopped.
 They can be used by name in \code{models}, in their \code{at_risk} conditions and
-in the \code{when} condition of a target in \code{\link[=tmle_estimate]{tmle_estimate()}}. Not supported
-with \code{fit = "hal"}.}
+in the \code{when} condition of a target in \code{\link[=tmle_estimate]{tmle_estimate()}}.}
 
 \item{control}{A named list of tuning settings:
 \itemize{
@@ -72,7 +71,8 @@ SuperLearner library, such as one with \code{"SL.hal9001"} added.
 }}
 
 \item{hal_control}{A named list of settings for processes fitted with
-\code{fit = "hal"}, see Details.}
+\code{fit = "hal"}, see the HAL section. An entry named by a process, a list
+of settings, changes them for that process only.}
 
 \item{event_order}{Optional \code{\link[=event_order]{event_order()}}: the order of the events of
 one individual at the same time, and optionally a grid of cells (such
@@ -96,9 +96,14 @@ from the data), \code{model}, \code{at_risk} (whether the process has a
 \code{limit} or \code{at_risk} condition) and \code{tracked} (the number of its
 events tracked in the state space, see Counts; \code{NA} if no hazard
 depends on it).
-\item \code{cox_fits}: the fitted \code{\link[survival:coxph]{survival::coxph()}} model of each process,
-named by process. \code{\link[=as_sim_model]{as_sim_model()}} builds a simulation model from
-them.
+\item \code{cox_fits}: the fitted \code{\link[survival:coxph]{survival::coxph()}} model of each process
+with \code{fit = "cox"}, named by process. \code{\link[=as_sim_model]{as_sim_model()}} builds a
+simulation model from them.
+\item \code{hal_fits}: the HAL fit of each process with \code{fit = "hal"}, named by
+process: its knots, basis functions, coefficients and
+cross-validated losses.
+\item \code{hal_dropped}: the processes dropped from the state space (see
+\code{drop} in the HAL section).
 }
 
 It also contains the internal elements used by \code{\link[=tmle_estimate]{tmle_estimate()}}, among
@@ -116,17 +121,6 @@ processes' hazards depend on. The result is the input to
 \code{\link[=tmle_estimate]{tmle_estimate()}} and \code{\link[=intervention_curve]{intervention_curve()}}.
 }
 \details{
-HAL fits are experimental and require a \code{fit.hal()} function to be
-available on the search path. \code{hal_control} may contain \code{cut_time} (35),
-\code{cut_one_way} (15), \code{cut_tk} (3), \code{cut_tk_values} (\code{NULL}), \code{two_way}
-(\code{NULL}), \code{reduce_nk} (0.025), \code{sl} (a list of HAL library
-specifications, built from \code{cut_one_way}, \code{cut_tk}, \code{cut_tk_values} and
-\code{two_way} by default), \code{screen_two_way} (\code{FALSE}), \code{lambda_cvs},
-\code{event_dependent_cv} (\code{FALSE}), \code{npenalize_vars} (\code{NULL}), \code{v_folds}
-(10), \code{seed} (\code{NULL}), \code{reduce_seed_dependence} (\code{FALSE}),
-\code{penalize_time} (\code{FALSE}) and \code{verbose} (\code{FALSE}), with defaults in
-parentheses.
-
 Columns of \code{data} named after a process or a state variable, such as the
 event counts and marks that \code{\link[simevent:simulate_events]{simevent::simulate_events()}} adds, are
 ignored: their values are recomputed from \code{event}.
@@ -208,6 +202,101 @@ state without censoring and under the censoring model
 \code{reduced_censoring}, given their baseline covariates, by Aalen-Johansen
 propagation over the state space. Not supported with \code{fit = "hal"}.
 }
+}
+
+\section{HAL}{
+
+A process with \code{hazard_model(..., fit = "hal")} gets a piecewise constant
+intensity \verb{exp(b0 + sum_j b_j phi_j(t, x))} in the highly adaptive lasso
+basis of indicators \code{I(t >= s)} for time knots \code{s}, \code{I(x >= k)} for each
+covariate \code{x} of its formula and knots \code{k}, and optionally products of two
+of them. It is fitted by lasso-penalized Poisson regression (glmnet, which
+must be installed) of the events on the expanded data, with the time at
+risk as offset, and the penalty is chosen by cross-validation over
+individuals with the Poisson log-likelihood loss. The formula can only use
+plain names of numeric (or logical) covariates and \code{state_variables},
+names of processes (their counts, with basis \code{I(count >= k)}), and
+\code{event_time()} terms: \code{event_time(illness)} itself is the time of the
+event, with basis \verb{I(time of the event >= knot)} (and 0 before it), and
+any other \code{event_time()} term is used as for Cox. Time enters through the
+knots. The state space then only keeps what the selected basis tells
+apart: each count up to the largest selected \code{k} (and what other models,
+at-risk conditions and \code{event_time()} terms need), and for
+\code{event_time(illness)} one value per interval between the selected knots
+(one value, if none is selected). Whether a process has happened is kept,
+unless \code{drop} allows otherwise. This is experimental. \code{hal_control} settings, with defaults in parentheses:
+\itemize{
+\item \code{cut_time} (20): number of time knots, quantiles of the event times of
+the process.
+\item \code{events_per_time_knot} (10): at most one time knot per this many
+events of the process (a process with 87 events gets 8 time knots), so
+that the unpenalized time steps of rare processes are not fitted to
+noise; \code{NULL} for \code{cut_time} knots regardless of the events. Not used
+with fixed \code{knots$time}.
+\item \code{cut_one_way} (15): number of knots of each covariate, quantiles of its
+values over individuals, or all its values but the smallest if there
+are at most \code{cut_one_way + 1}.
+\item \code{knots} (\code{list()}): knots to use instead, a list named by variable
+(\code{"time"} for the time knots).
+\item \code{two_way} (\code{"time"}): products of two basis functions: \code{"time"} for
+time with each variable (time-varying effects), \code{"all"} for all pairs,
+\code{"history"} for time with each history variable (counts, event times,
+covariates that change over time) and with the treatment, and all pairs
+of baseline covariates (the old \code{make.hal()} "default"), a list of
+pairs of variable names such as \code{list(c("time", "treatment"))}, or
+\code{NULL} for none; each pair with \code{cut_two_way} (5) knots of each.
+\item \code{screen_two_way} (\code{FALSE}): greedy screening of the products: a first
+fit with main terms only, and products only of the knots it selects.
+\item \code{max_count} (5): counts get the basis functions \code{I(count >= k)} for
+\code{k} up to this.
+\item \code{cut_tk} (10): number of knots of the time of an event in
+\verb{event_time(<process>)}, quantiles of its observed times up to \code{tau}.
+\item \code{reduce_states} (\code{TRUE}): whether the state space is reduced to what the
+selected basis tells apart (a setting for all processes).
+\item \code{drop} (\code{NULL}): processes that may be dropped from the state space
+altogether when nothing needs their count: no selected HAL basis
+function, Cox model, \code{event_time()} term or at-risk condition other
+than their own (such as a covariate HAL finds irrelevant). They can then
+not be a target, exposure or intervention in \code{\link[=tmle_estimate]{tmle_estimate()}}, which
+stops if asked. By default, whether each process has happened is kept.
+\item \code{max_gb} (8): fit_initial() stops before building a HAL design matrix
+larger than this (in GB).
+\item \code{support} (0.01): basis functions that are 1, or 0, in fewer than this
+share of the rows are dropped.
+\item \code{penalize_time} (0): the share of the time indicators that are
+penalized (0: none, an unpenalized baseline intensity; 1: all).
+\item \code{penalize_treatment} (\code{FALSE}): whether the main effect of the
+baseline treatment of \code{treatment_model} is penalized.
+\item \code{npenalize_vars} (\code{NULL}): variables whose main effects are not
+penalized.
+\item \code{standardize} (\code{TRUE}): passed to \code{\link[glmnet:glmnet]{glmnet::glmnet()}}.
+\item \code{lambda}: the decreasing sequence of penalties, \code{NULL} for the path of
+glmnet, or a single value to skip the cross-validation.
+\item \code{maxit} (10000): passed to \code{\link[glmnet:glmnet]{glmnet::glmnet()}}.
+\item \code{v_folds} (10): number of cross-validation folds.
+\item \code{event_dependent_cv} (\code{FALSE}): folds stratified by the number of
+events of the process of each individual.
+\item \code{reduce_seed_dependence} (1): number of random fold splits the
+cross-validated loss is averaged over.
+\item \code{seed} (\code{NULL}): seed for the folds (the random number state is
+restored afterwards).
+\item \code{library} (\code{NULL}): a named list of variants, each a list of settings
+changed from the above, such as
+\code{list(main = list(), time_trt = list(two_way = list(c("time", "trt"))))};
+for each process, the variant with the smallest cross-validated loss is
+used. Entries can also be the names of presets, as
+\code{library = c("low", "medium", "high")} or
+\code{library = list("default", wide = list(two_way = "all"))}:
+"low", "medium", "high" (10, 20, 35 knots per covariate, counts up to
+1, 3, 10, products of time with each variable), and as the old
+\code{make.hal()}: "default" (20 knots, counts up to 3, \code{two_way = "history"} with 10 knots per variable in products), "no.interactions"
+(as "default" without products) and "baseline" (no basis from the
+counts, no products). All variants use the same folds and are fitted
+one after the other; \code{max_gb} is checked for each.
+}
+
+The fits are kept in \code{hal_fits}. With \code{\link[mirai:daemons]{mirai::daemons()}} set, the
+daemons need the installed version of the package that has HAL.
 }
 
 \examples{

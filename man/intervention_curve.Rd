@@ -40,8 +40,36 @@ integral is approximated by evaluating the risk once per block of
 \code{block_size} consecutive time points. \code{1} gives the exact integral of
 the estimated risk; the computation time is roughly proportional to
 \code{1 / block_size}.
-\item \code{target_by_state} (\code{FALSE}): if \code{TRUE}, use state-specific clever
-covariates in the targeting step.
+\item \code{target_by_state} (\code{NULL}): if \code{TRUE}, use state-specific clever
+covariates in the targeting step (hazards times exp(eps * clever),
+whose score is monotone in eps). \code{NULL} gives \code{TRUE} when the
+initial fit has HAL hazards and \code{FALSE} otherwise (and \code{FALSE} with
+\code{derivative = "analytic"} or \code{"both"}).
+\item \code{fallback_by_state} (\code{TRUE}): if the default targeting step fails
+(an error, no convergence in \code{max_iter} steps, or a degenerate jump:
+the standard error grows more than 3-fold over the targeting, or the
+estimate moves more than 5 initial standard errors), redo the TMLE with
+\code{target_by_state = TRUE} and keep it, unless it fails too and solves
+the efficient influence curve equation worse. The default step multiplies the hazards
+by one factor exp(eps), solved in closed form from a sum that contains
+the signed clever covariate, which can be near zero; the state-specific
+step exp(eps * clever) has a score that is monotone in eps. Not used
+with \code{derivative = "analytic"}. \code{checks$fallback} records when the
+fallback was used.
+\item \code{chunk_gb} (\code{1}): without parallel workers, the backward recursion
+runs over blocks of whole individuals, one after the other, so that
+its working memory does not grow with the sample size: blocks of
+about as many rows of the long data as keep its working matrices
+(rows x states) at about this many GB in all. The estimates do not
+depend on it.
+\item \code{chunk_rows} (\code{NULL}): the block size in rows instead, if given;
+\code{Inf} runs all rows at once.
+\item \code{derivative} (\code{"finite_difference"}): how \code{\link[=intervention_curve]{intervention_curve()}} and
+\code{\link[=calibrate]{calibrate()}} estimate the derivative of a risk in the factor alpha:
+\code{"finite_difference"} (two more fits at alpha +- h), \code{"analytic"}
+(from the fit itself, by a second backward recursion), or \code{"both"}
+(finite differences used, the analytic ones also reported in the
+checks, to compare). Test version.
 \item \code{conv_const} (\code{1}): positive number. The TMLE iterations stop when the
 absolute mean of the efficient influence curve falls below
 \code{conv_const * se / log(n)}.
