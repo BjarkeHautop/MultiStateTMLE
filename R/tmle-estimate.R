@@ -89,6 +89,10 @@
 #'     `max_jump`) and then recomputes the direction, instead of small
 #'     steps. `max_steps` then bounds the number of evaluations of the
 #'     norm; `checks$evaluations` reports how many were used.
+#'   * `skip_solved` (`FALSE`): if `TRUE`, `"one_step_tmle"` moves only in
+#'     the directions of the targets not yet solved: the solved ones get a
+#'     zero mean in the direction (Appendix D of Rytgaard and van der Laan),
+#'     while each step must still lower the norm over all targets.
 #'   * `weighted_norm` (`"Sigma"`): the norm of `"one_step_tmle"`:
 #'     `"Sigma"`, weighted by the inverse covariance of the initial
 #'     efficient influence curves (as `weighted.norm = "Sigma"` of the

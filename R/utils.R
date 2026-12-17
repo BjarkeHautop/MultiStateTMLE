@@ -27,6 +27,7 @@
   max_steps = 500,
   weighted_norm = "Sigma",
   line_search = FALSE,
+  skip_solved = FALSE,
   step_growth = 1.25,
   max_jump = 0.5,
   band_draws = 10000,
@@ -83,6 +84,7 @@
   checkmate::assert_choice(control$weighted_norm, c("Sigma", "sigma", "none"),
                            .var.name = "control$weighted_norm")
   checkmate::assert_flag(control$line_search, .var.name = "control$line_search")
+  checkmate::assert_flag(control$skip_solved, .var.name = "control$skip_solved")
   checkmate::assert_number(control$step_growth, lower = 1, finite = TRUE,
                            .var.name = "control$step_growth")
   checkmate::assert_number(control$max_jump, lower = 0, .var.name = "control$max_jump")

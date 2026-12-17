@@ -202,3 +202,18 @@ test_that("the one-step TMLE with a line search", {
                         control = list(targeting = "one_step_tmle", line_search = TRUE))
   expect_true(all(both$checks$converged))
 })
+
+test_that("the one-step TMLE moving only along unsolved targets (skip_solved)", {
+  fit <- baseline.fit()
+  times <- c(0.25, 0.5, 1)
+  full <- tmle_estimate(fit, risk(illness, death), a = 0, times = times,
+                        control = list(targeting = "one_step_tmle"))
+  skip <- tmle_estimate(fit, risk(illness, death), a = 0, times = times,
+                        control = list(targeting = "one_step_tmle", skip_solved = TRUE))
+  expect_true(all(skip$checks$converged))
+  crit <- skip$checks$se_initial / log(fit$n)
+  expect_true(all(abs(colMeans(skip$eic)) <= crit + 1e-12))
+  expect_true(all(abs(skip$estimate$estimate - full$estimate$estimate) < full$estimate$se / 3))
+  expect_error(tmle_estimate(fit, risk(death), a = 1, times = 1,
+                             control = list(targeting = "one_step_tmle", skip_solved = "yes")))
+})

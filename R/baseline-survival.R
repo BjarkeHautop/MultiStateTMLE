@@ -287,8 +287,17 @@
     #-- the direction of each arm at the current state, and the state after
     #-- a step eps along it (with the norm and the largest move of an
     #-- estimate, in initial SEs)
+    #-- With skip_solved (Appendix D of the one-step paper), the targets
+    #-- already solved get a zero mean in the direction, so that only the
+    #-- unsolved ones steer it; the norm that each step must lower is the
+    #-- full one.
+    crit_all <- unlist(crit)
     directions <- function(st, norm) {
-      wp <- as.numeric(W %*% pn_all(st))
+      p <- pn_all(st)
+      if (isTRUE(control$skip_solved)) {
+        p[abs(p) <= crit_all] <- 0
+      }
+      wp <- as.numeric(W %*% p)
       offset <- 0L
       lapply(seq_len(K), function(k) {
         idx <- offset + seq_along(st[[k]])
