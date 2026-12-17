@@ -19,7 +19,11 @@
   reduced_weights = FALSE,
   chunk_rows = NULL,
   chunk_gb = 1,
-  derivative = "finite_difference"
+  derivative = "finite_difference",
+  targeting = "iterative",
+  step_size = 0.1,
+  max_steps = 500,
+  band_draws = 10000
 )
 
 # Validate the `control` argument of tmle_estimate() and fill in its
@@ -60,6 +64,17 @@
     c("finite_difference", "analytic", "both"),
     .var.name = "control$derivative"
   )
+  checkmate::assert_choice(
+    control$targeting,
+    c("iterative", "one_step_tmle"),
+    .var.name = "control$targeting"
+  )
+  checkmate::assert_number(control$step_size, lower = 1e-8, finite = TRUE,
+                           .var.name = "control$step_size")
+  checkmate::assert_count(control$max_steps, positive = TRUE,
+                          .var.name = "control$max_steps")
+  checkmate::assert_count(control$band_draws, positive = TRUE,
+                          .var.name = "control$band_draws")
   checkmate::assert_number(
     control$chunk_rows,
     lower = 1,

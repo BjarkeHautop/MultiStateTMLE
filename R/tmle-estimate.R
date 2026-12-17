@@ -71,7 +71,32 @@
 #'     clever weights prepared by [fit_initial()] with its
 #'     `control$reduced_weights` (see Reduced weights there) in place of the
 #'     censoring and treatment weights. With a `treatment_model`, needs `a`.
+#'   * `targeting` (`"iterative"`): `"one_step_tmle"` targets all risks of
+#'     `target` (each cause, and each of `times`) together, along the
+#'     universal least favorable submodel in small steps (Rytgaard and van
+#'     der Laan). Only in the baseline setting (see Baseline setting).
+#'   * `step_size` (`0.1`), `max_steps` (`500`): the first step and the most
+#'     steps of `"one_step_tmle"`; a step that does not lower the norm of
+#'     the mean of the efficient influence curves is halved.
+#'   * `band_draws` (`10000`): draws for the simultaneous intervals over the
+#'     targets in the baseline setting.
 #' @param verbose Logical. If `TRUE`, print progress.
+#' @param times Optional increasing time points in `(0, tau]` at which to
+#'   estimate the risks of `target` together, in the baseline setting (see
+#'   Baseline setting). `NULL` (default): at `tau`, as before.
+#'
+#' @section Baseline setting:
+#' With only terminal events and censoring, and hazards that depend only on
+#' baseline covariates and treatment (no state variables, intermediate or
+#' recurrent processes, or processes as covariates), the risks have closed
+#' forms. `times` and `control$targeting = "one_step_tmle"` use them: the
+#' risks of all causes in `target` at all `times` come from one fit,
+#' targeted one by one (`"iterative"`) or together (`"one_step_tmle"`), with
+#' pointwise and simultaneous 95% intervals (`lower_band`, `upper_band`).
+#' The result is a `tmle_baseline` object: `estimate` (a row per cause and
+#' time), `initial_estimate`, `eic` (individuals x targets) and `checks`.
+#' Without `times` and with the default targeting, tmle_estimate() is
+#' unchanged.
 #'
 #' @section Parallel computation:
 #' The per-individual computations run in parallel on the
@@ -188,7 +213,8 @@ tmle_estimate <- function(
   intervention = NULL,
   a = NULL,
   control = list(),
-  verbose = FALSE
+  verbose = FALSE,
+  times = NULL
 ) {
   .assert_initial_fit(initial_fit)
   .assert_target(target, initial_fit)
@@ -197,6 +223,18 @@ tmle_estimate <- function(
   control <- .resolve_target_by_state(.tmle_control(control), initial_fit)
   .assert_reduced_weights(control, initial_fit, a)
   checkmate::assert_flag(verbose)
+
+  # The baseline setting (survival and competing risks with baseline
+  # covariates only), for several time points or the one-step TMLE; all
+  # other calls are as before.
+  if (!is.null(times) || control$targeting == "one_step_tmle") {
+    if (!is.null(intervention)) {
+      stop("`times` and control$targeting = \"one_step_tmle\" are for ",
+           "baseline treatment effects (`a`) without an intervention on processes.",
+           call. = FALSE)
+    }
+    return(.tmle_baseline(initial_fit, target, times, a, control, verbose))
+  }
 
   if (!is.null(intervention) && intervention$type == "calibrate") {
     return(.tmle_calibrated(
