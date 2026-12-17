@@ -128,8 +128,16 @@
   # finite also when a fitted censoring hazard explodes.
   m <- control$min_nuisance
   surv.c[is.nan(surv.c)] <- 0   # an infinite hazard times a zero increment
-  truncated <- c(g = mean(g.a < m), surv_c = mean(surv.c < m))
-  h <- 1 / (pmax(g.a, m) * pmax(surv.c, m))
+  # optionally also the product g S_c, by positivity_bound: a number, or
+  # "adaptive" for 5 / (sqrt(n) log n)
+  n.id <- length(unique(run))
+  pb <- control$positivity_bound
+  if (identical(pb, "adaptive")) pb <- 5 / (sqrt(n.id) * log(n.id))
+  if (is.null(pb)) pb <- 0
+  denom <- pmax(g.a, m) * pmax(surv.c, m)
+  bounded <- g.a < m | surv.c < m | denom < pb
+  truncated <- c(g = mean(g.a < m), surv_c = mean(surv.c < m), product = mean(denom < pb))
+  h <- 1 / pmax(denom, pb)
   if (is.finite(control$truncate_weights)) {
     h <- pmin(h, control$truncate_weights)
   }
@@ -139,7 +147,7 @@
     at.risk = as.numeric(tl[["time"]] <= tl[["final.time"]]),
     P = P, dN = dN, causes = causes, h = h,
     w = ifelse(observed.a & uncensored, h, 0),
-    truncated = truncated,
+    truncated = truncated, bounded = bounded, positivity_bound = pb,
     n = length(unique(run)), tau = initial_fit$tau
   )
 }
@@ -241,6 +249,21 @@
   arms <- if (is.null(a)) list(NULL) else as.list(a)
   setups <- lapply(arms, function(aa) .baseline_setup(initial_fit, aa, control))
   setup <- setups[[1]]
+  #-- positivity: weights bounded for more than 1% of the rows at risk
+  #-- (of all individuals, since every hazard is updated with its weight)
+  for (k in seq_along(setups)) {
+    su <- setups[[k]]
+    share <- mean(su$bounded[su$at.risk > 0])
+    if (share > 0.01) {
+      warning(sprintf(paste0(
+        "%sThe weights 1/(g S_c) were bounded for %.1f%% of the rows at risk (largest weight %.0f): ",
+        "a positivity problem, e.g. a censoring model with an infinite coefficient. The targeting ",
+        "can then move estimates too far; consider a smaller censoring model or ",
+        "control$positivity_bound = \"adaptive\"."),
+        if (length(setups) > 1) paste0("a = ", a[k], ": ") else "", 100 * share, max(su$h)),
+        call. = FALSE)
+    }
+  }
   bad <- setdiff(target$processes, setup$causes)
   if (length(bad) > 0) {
     stop("Not terminal events of the initial fit: ", paste(bad, collapse = ", "), ".",

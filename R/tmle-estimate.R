@@ -117,6 +117,12 @@
 #'     `converged` and `unsolved_se`, the mean of the efficient influence
 #'     curve in standard errors: to first order how far the estimate can be
 #'     off because the equation is not solved.
+#'   * `positivity_bound` (`NULL`): in the baseline setting, a lower bound
+#'     on the product g S_c of the propensity score and the censoring
+#'     survival in the weights (each is also bounded by `min_nuisance`);
+#'     `"adaptive"` is 5 / (sqrt(n) log n). A warning is given when the
+#'     weights are bounded for more than 1% of the rows at risk, and
+#'     `checks$truncated` gives the shares.
 #'   * `band_draws` (`10000`): draws for the simultaneous intervals over the
 #'     targets in the baseline setting.
 #'   * `min_nuisance` (`1e-3`): in the baseline setting, the propensity

@@ -33,7 +33,8 @@
   step_growth = 1.25,
   max_jump = 0.5,
   band_draws = 10000,
-  min_nuisance = 1e-3
+  min_nuisance = 1e-3,
+  positivity_bound = NULL
 )
 
 # Validate the `control` argument of tmle_estimate() and fill in its
@@ -98,6 +99,10 @@
                           .var.name = "control$band_draws")
   checkmate::assert_number(control$min_nuisance, lower = 0, upper = 1,
                            .var.name = "control$min_nuisance")
+  if (!is.null(control$positivity_bound) && !identical(control$positivity_bound, "adaptive")) {
+    checkmate::assert_number(control$positivity_bound, lower = 0, upper = 1,
+                             .var.name = "control$positivity_bound")
+  }
   checkmate::assert_number(
     control$chunk_rows,
     lower = 1,

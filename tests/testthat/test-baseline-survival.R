@@ -160,7 +160,7 @@ test_that("an exploding censoring hazard gives bounded weights, not NaN", {
   expect_true(est$checks$truncated[[1]][["surv_c"]] > 0)
   # with the default data nothing is bounded
   ok <- tmle_estimate(baseline.fit(), risk(death), a = 1, times = 1)
-  expect_equal(unname(ok$checks$truncated[[1]]), c(0, 0))
+  expect_equal(unname(ok$checks$truncated[[1]]), c(0, 0, 0))
 })
 
 test_that("the one-step TMLE: weighted norms, the step guard and moved_se", {
@@ -261,4 +261,19 @@ test_that("targets not solved are visible: converged, unsolved_se and not_conver
   expect_true(all(is.na(na$estimate$estimate[!na$estimate$converged])))
   expect_true(all(!is.na(na$estimate$estimate[na$estimate$converged])))
   expect_true(any(is.na(na$contrasts$estimate)))
+})
+
+test_that("positivity: a warning when weights are bounded, and positivity_bound", {
+  fit <- baseline.fit()
+  fit$cox_fits$censoring$coefficients[] <- 40
+  expect_warning(tmle_estimate(fit, risk(illness, death), a = 1, times = c(0.5, 1)),
+                 "positivity")
+  ad <- suppressWarnings(tmle_estimate(fit, risk(illness, death), a = 1, times = c(0.5, 1),
+                                       control = list(positivity_bound = "adaptive")))
+  expect_true(ad$checks$truncated[[1]][["product"]] > 0)
+  expect_true(all(is.finite(ad$estimate$estimate)))
+  expect_error(tmle_estimate(fit, risk(death), a = 1, times = 1,
+                             control = list(positivity_bound = "x")))
+  # no warning about positivity with the default data
+  expect_warning(tmle_estimate(baseline.fit(), risk(illness, death), a = 1, times = c(0.5, 1)), NA)
 })
