@@ -20,6 +20,8 @@
 #' @param a Optional baseline treatment value (`0` or `1`) to intervene on.
 #'   Must be one of the `arms` prepared by [fit_initial()]. Without it, each
 #'   individual keeps their observed treatment.
+#'   In the baseline setting (see Baseline setting), `a = c(1, 0)` estimates
+#'   both arms together, with their risk difference and risk ratio.
 #' @param control A named list of settings for how the estimate is
 #'   computed:
 #'   * `one_step` (`FALSE`): if `TRUE`, return the one-step estimator
@@ -71,7 +73,86 @@
 #'     clever weights prepared by [fit_initial()] with its
 #'     `control$reduced_weights` (see Reduced weights there) in place of the
 #'     censoring and treatment weights. With a `treatment_model`, needs `a`.
+#'   * `targeting` (`"iterative"`): `"one_step_tmle"` targets all risks of
+#'     `target` (each cause, and each of `times`) together, along the
+#'     universal least favorable submodel in small steps (Rytgaard and van
+#'     der Laan). Only in the baseline setting (see Baseline setting).
+#'   * `step_size` (`0.1`), `max_steps` (`500`): the first step and the most
+#'     steps of `"one_step_tmle"`. A step that does not lower the norm of
+#'     the means of the efficient influence curves, or that moves any
+#'     estimate by more than `max_jump` (`0.5`) initial standard errors, is
+#'     halved; after a step that is taken, the next is `step_growth`
+#'     (`1.25`) times larger, up to 10 x `step_size`.
+#'   * `line_search` (`FALSE`): if `TRUE`, `"one_step_tmle"` takes, along
+#'     each direction, the step that minimizes the norm (with
+#'     [stats::optimize()], at most 10 x `step_size` and within
+#'     `max_jump`) and then recomputes the direction, instead of small
+#'     steps. `max_steps` then bounds the number of evaluations of the
+#'     norm; `checks$evaluations` reports how many were used.
+#'   * `skip_solved` (`FALSE`): if `TRUE`, `"one_step_tmle"` moves only in
+#'     the directions of the targets not yet solved: the solved ones get a
+#'     zero mean in the direction (Appendix D of Rytgaard and van der Laan),
+#'     while each step must still lower the norm over all targets.
+#'   * `weighted_norm` (`"Sigma"`): the norm of `"one_step_tmle"`:
+#'     `"Sigma"`, weighted by the inverse covariance of the initial
+#'     efficient influence curves (as `weighted.norm = "Sigma"` of the
+#'     web-appendix code), so that targets with small variance do not
+#'     steer the direction; `"sigma"`, each target weighted by its inverse
+#'     variance; `"none"`, the Euclidean norm. `checks$moved_se` gives how
+#'     far each estimate moved from the initial one, in initial standard
+#'     errors.
+#'   * `sigma_floor` (`1e-3`): with `weighted_norm = "Sigma"`, the
+#'     eigenvalues of the correlation matrix of the initial efficient
+#'     influence curves are bounded below by `sigma_floor` times the
+#'     largest before inverting, so that nearly identical targets (a cause
+#'     with no events between two of `times`) do not make the norm steer by
+#'     their tiny differences. `0` is the plain inverse.
+#'     `checks$norm_condition` gives the condition number and how many
+#'     eigenvalues were bounded.
+#'   * `not_converged` (`"warn"`): in the baseline setting, what to do when
+#'     the targeting does not solve the efficient influence curve equation
+#'     of a target: `"warn"`, a warning; `"error"`, stop; `"na"`, a warning
+#'     and `NA` for its estimate, standard error and intervals (and for the
+#'     contrasts of that target). The estimate table always has the columns
+#'     `converged` and `unsolved_se`, the mean of the efficient influence
+#'     curve in standard errors: to first order how far the estimate can be
+#'     off because the equation is not solved.
+#'   * `positivity_bound` (`NULL`): in the baseline setting, a lower bound
+#'     on the product g S_c of the propensity score and the censoring
+#'     survival in the weights (each is also bounded by `min_nuisance`);
+#'     `"adaptive"` is 5 / (sqrt(n) log n). A warning is given when the
+#'     weights are bounded for more than 1% of the rows at risk, and
+#'     `checks$truncated` gives the shares.
+#'   * `band_draws` (`10000`): draws for the simultaneous intervals over the
+#'     targets in the baseline setting.
+#'   * `min_nuisance` (`1e-3`): in the baseline setting, the propensity
+#'     score and the censoring survival are each bounded below by this (as
+#'     `cut.off.cens` of the web-appendix code), so that the weights stay
+#'     finite; the shares of rows bounded are in `checks$truncated`. `0`:
+#'     no bound.
 #' @param verbose Logical. If `TRUE`, print progress.
+#' @param times Optional increasing time points in `(0, tau]` at which to
+#'   estimate the risks of `target` together, in the baseline setting (see
+#'   Baseline setting). `NULL` (default): at `tau`, as before.
+#'
+#' @section Baseline setting:
+#' With only terminal events and censoring, and hazards that depend only on
+#' baseline covariates and treatment (no state variables, intermediate or
+#' recurrent processes, or processes as covariates), the risks have closed
+#' forms. `times` and `control$targeting = "one_step_tmle"` use them: the
+#' risks of all causes in `target` at all `times` come from one fit,
+#' targeted one by one (`"iterative"`) or together (`"one_step_tmle"`), with
+#' pointwise and simultaneous 95% intervals (`lower_band`, `upper_band`).
+#' The result is a `tmle_baseline` object: `estimate` (a row per cause and
+#' time), `initial_estimate`, `eic` (individuals x targets) and `checks`.
+#' With `a = c(1, 0)`, both arms are estimated (the one-step TMLE moves the
+#' hazards of both arms with one norm over all their targets) and
+#' `contrasts` holds the risk difference and risk ratio (first minus, or
+#' over, second arm) for each cause and time, with standard errors from the
+#' EICs (delta method for the ratio) and simultaneous 95% intervals over
+#' the causes and times of each contrast.
+#' Without `times` or `a = c(1, 0)` and with the default targeting,
+#' tmle_estimate() is unchanged.
 #'
 #' @section Parallel computation:
 #' The per-individual computations run in parallel on the
@@ -188,15 +269,34 @@ tmle_estimate <- function(
   intervention = NULL,
   a = NULL,
   control = list(),
-  verbose = FALSE
+  verbose = FALSE,
+  times = NULL
 ) {
   .assert_initial_fit(initial_fit)
   .assert_target(target, initial_fit)
   .assert_intervention(intervention, initial_fit)
-  .assert_a(a, initial_fit)
+  if (length(a) == 2) {
+    # both arms together, in the baseline setting (see below)
+    for (aa in a) .assert_a(aa, initial_fit)
+    if (a[1] == a[2]) stop("The two values of `a` must differ.", call. = FALSE)
+  } else {
+    .assert_a(a, initial_fit)
+  }
   control <- .resolve_target_by_state(.tmle_control(control), initial_fit)
-  .assert_reduced_weights(control, initial_fit, a)
+  .assert_reduced_weights(control, initial_fit, a[1])
   checkmate::assert_flag(verbose)
+
+  # The baseline setting (survival and competing risks with baseline
+  # covariates only), for several time points, the one-step TMLE or both
+  # arms with their contrasts; all other calls are as before.
+  if (!is.null(times) || control$targeting == "one_step_tmle" || length(a) == 2) {
+    if (!is.null(intervention)) {
+      stop("`times`, control$targeting = \"one_step_tmle\" and `a = c(1, 0)` are for ",
+           "baseline treatment effects (`a`) without an intervention on processes.",
+           call. = FALSE)
+    }
+    return(.tmle_baseline(initial_fit, target, times, a, control, verbose))
+  }
 
   if (!is.null(intervention) && intervention$type == "calibrate") {
     return(.tmle_calibrated(

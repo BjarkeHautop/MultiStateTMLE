@@ -68,6 +68,14 @@ censoring model on the reduced state, a formula such as
 models of the other processes.
 \item \code{sl_library} (\code{c("SL.mean", "SL.glm", "SL.glm.interaction", "SL.gam")}): for \code{reduced_weights = "regression"}, the
 SuperLearner library, such as one with \code{"SL.hal9001"} added.
+\item \code{treatment_sl_library} (\code{NULL}): a SuperLearner library, such as
+\code{c("SL.glm", "SL.glmnet", "SL.gam")}, to estimate the propensity score
+of the baseline treatment by super learning on the covariates of
+\code{treatment_model} (its variables, not its terms), instead of the
+logistic regression \code{treatment_model}. Cross-validated with
+\code{treatment_sl_folds} (10) folds, with a fixed seed (the global random
+numbers are left as they were). The weights and cross-validated risks
+are in the result's \code{treatment_fit}.
 }}
 
 \item{hal_control}{A named list of settings for processes fitted with

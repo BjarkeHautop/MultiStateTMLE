@@ -49,6 +49,14 @@
 #'   * `sl_library` (`c("SL.mean", "SL.glm", "SL.glm.interaction",
 #'     "SL.gam")`): for `reduced_weights = "regression"`, the
 #'     SuperLearner library, such as one with `"SL.hal9001"` added.
+#'   * `treatment_sl_library` (`NULL`): a SuperLearner library, such as
+#'     `c("SL.glm", "SL.glmnet", "SL.gam")`, to estimate the propensity score
+#'     of the baseline treatment by super learning on the covariates of
+#'     `treatment_model` (its variables, not its terms), instead of the
+#'     logistic regression `treatment_model`. Cross-validated with
+#'     `treatment_sl_folds` (10) folds, with a fixed seed (the global random
+#'     numbers are left as they were). The weights and cross-validated risks
+#'     are in the result's `treatment_fit`.
 #' @param hal_control A named list of settings for processes fitted with
 #'   `fit = "hal"`, see the HAL section. An entry named by a process, a list
 #'   of settings, changes them for that process only.
@@ -526,6 +534,27 @@ fit_initial <- function(
   )
   use_exponential <- control$use_exponential
   reduced_weights <- control$reduced_weights
+  checkmate::assert_character(
+    control$treatment_sl_library,
+    min.len = 1,
+    any.missing = FALSE,
+    null.ok = TRUE,
+    .var.name = "control$treatment_sl_library"
+  )
+  checkmate::assert_int(
+    control$treatment_sl_folds,
+    lower = 2,
+    .var.name = "control$treatment_sl_folds"
+  )
+  if (
+    !is.null(control$treatment_sl_library) &&
+      !requireNamespace("SuperLearner", quietly = TRUE)
+  ) {
+    stop(
+      "control$treatment_sl_library needs the SuperLearner package.",
+      call. = FALSE
+    )
+  }
   checkmate::assert_list(hal_control, names = "unique")
   checkmate::assert_flag(verbose)
 
@@ -721,13 +750,24 @@ fit_initial <- function(
 
   #-- the initial fits
   dt[, idN := seq_len(.N), by = "id"]
+  fit.A0 <- NULL
   if (!is.null(treatment_model)) {
-    fit.A0 <- glm(
-      treatment_model,
-      data = dt[idN == 1],
-      family = binomial
-    )
-    if (verbose) .message_print(summary(fit.A0))
+    if (is.null(control$treatment_sl_library)) {
+      fit.A0 <- glm(
+        treatment_model,
+        data = dt[idN == 1],
+        family = binomial
+      )
+      if (verbose) .message_print(summary(fit.A0))
+    } else {
+      fit.A0 <- .fit_treatment_sl(
+        treatment_model,
+        dt[idN == 1],
+        control$treatment_sl_library,
+        control$treatment_sl_folds,
+        verbose
+      )
+    }
   }
   # Cox fits of the processes with fit = "cox". The HAL fits come below, on
   # the expanded data; their "baseline hazards" are the widths of the time
@@ -769,11 +809,12 @@ fit_initial <- function(
   tmp.long[, tstart := c(0, time[-.N]), by = "id"]
   tmp.long <- .add_jump_time_columns(tmp.long, jump.specs, process.codes)
   if (length(arms) > 0) {
-    tmp.long[["pi.A0.1"]] <- predict(
-      fit.A0,
-      newdata = tmp.long,
-      type = "response"
-    )
+    tmp.long[["pi.A0.1"]] <- if (inherits(fit.A0, "treatment_sl")) {
+      # baseline covariates only: the prediction of each individual
+      fit.A0$pred[match(tmp.long[["id"]], fit.A0$id)]
+    } else {
+      predict(fit.A0, newdata = tmp.long, type = "response")
+    }
   }
 
   tmp.long <- tmp.long[time <= tau]
@@ -1043,6 +1084,11 @@ fit_initial <- function(
       tau = tau,
       processes = processes,
       treatment_model = inputs$treatment_model,
+      treatment_fit = if (inherits(fit.A0, "treatment_sl")) {
+        fit.A0[c("library", "coef", "cv_risk")]
+      } else if (!is.null(fit.A0)) {
+        stats::coef(fit.A0)
+      },
       arms = inputs$arms,
       tmp_long = tmp.long,
       state_space = state.space,
@@ -1060,5 +1106,48 @@ fit_initial <- function(
       hal_dropped = hal.dropped
     ),
     class = "initial_fit"
+  )
+}
+
+# The propensity score of the baseline treatment by super learning: a
+# SuperLearner fit (binomial) of the treatment on the variables of the right
+# side of `treatment_model`, one row per individual, cross-validated with
+# `folds` folds under a fixed seed (the global random numbers are left as
+# they were). Returns the fitted probabilities of treatment 1 by id, the
+# library, the weights (coef) and the cross-validated risks.
+.fit_treatment_sl <- function(treatment_model, baseline, sl_library, folds, verbose) {
+  A.name <- all.vars(treatment_model[[2]])
+  vars <- all.vars(treatment_model[[3]])
+  X <- as.data.frame(baseline[, vars, with = FALSE])
+  Y <- baseline[[A.name]]
+  if (!all(Y %in% c(0, 1))) {
+    stop("The treatment ", A.name, " must be 0/1 for control$treatment_sl_library.",
+         call. = FALSE)
+  }
+  old <- if (exists(".Random.seed", envir = globalenv())) get(".Random.seed", envir = globalenv())
+  on.exit(if (is.null(old)) {
+    if (exists(".Random.seed", envir = globalenv())) rm(".Random.seed", envir = globalenv())
+  } else {
+    assign(".Random.seed", old, envir = globalenv())
+  })
+  set.seed(1)
+  fit <- SuperLearner::SuperLearner(
+    Y = Y,
+    X = X,
+    family = stats::binomial(),
+    SL.library = sl_library,
+    cvControl = list(V = folds),
+    env = asNamespace("SuperLearner")
+  )
+  if (verbose) .message_print(fit)
+  structure(
+    list(
+      id = baseline[["id"]],
+      pred = as.numeric(fit$SL.predict),
+      library = sl_library,
+      coef = fit$coef,
+      cv_risk = fit$cvRisk
+    ),
+    class = "treatment_sl"
   )
 }

@@ -3,7 +3,9 @@
   use_exponential = FALSE,
   reduced_weights = "none",
   reduced_censoring = NULL,
-  sl_library = c("SL.mean", "SL.glm", "SL.glm.interaction", "SL.gam")
+  sl_library = c("SL.mean", "SL.glm", "SL.glm.interaction", "SL.gam"),
+  treatment_sl_library = NULL,
+  treatment_sl_folds = 10
 )
 
 # Defaults for the `control` argument of tmle_estimate().
@@ -19,7 +21,20 @@
   reduced_weights = FALSE,
   chunk_rows = NULL,
   chunk_gb = 1,
-  derivative = "finite_difference"
+  derivative = "finite_difference",
+  targeting = "iterative",
+  step_size = 0.1,
+  max_steps = 500,
+  weighted_norm = "Sigma",
+  sigma_floor = 1e-3,
+  not_converged = "warn",
+  line_search = FALSE,
+  skip_solved = FALSE,
+  step_growth = 1.25,
+  max_jump = 0.5,
+  band_draws = 10000,
+  min_nuisance = 1e-3,
+  positivity_bound = NULL
 )
 
 # Validate the `control` argument of tmle_estimate() and fill in its
@@ -60,6 +75,34 @@
     c("finite_difference", "analytic", "both"),
     .var.name = "control$derivative"
   )
+  checkmate::assert_choice(
+    control$targeting,
+    c("iterative", "one_step_tmle"),
+    .var.name = "control$targeting"
+  )
+  checkmate::assert_number(control$step_size, lower = 1e-8, finite = TRUE,
+                           .var.name = "control$step_size")
+  checkmate::assert_count(control$max_steps, positive = TRUE,
+                          .var.name = "control$max_steps")
+  checkmate::assert_choice(control$weighted_norm, c("Sigma", "sigma", "none"),
+                           .var.name = "control$weighted_norm")
+  checkmate::assert_flag(control$line_search, .var.name = "control$line_search")
+  checkmate::assert_flag(control$skip_solved, .var.name = "control$skip_solved")
+  checkmate::assert_number(control$sigma_floor, lower = 0, upper = 1,
+                           .var.name = "control$sigma_floor")
+  checkmate::assert_choice(control$not_converged, c("warn", "error", "na"),
+                           .var.name = "control$not_converged")
+  checkmate::assert_number(control$step_growth, lower = 1, finite = TRUE,
+                           .var.name = "control$step_growth")
+  checkmate::assert_number(control$max_jump, lower = 0, .var.name = "control$max_jump")
+  checkmate::assert_count(control$band_draws, positive = TRUE,
+                          .var.name = "control$band_draws")
+  checkmate::assert_number(control$min_nuisance, lower = 0, upper = 1,
+                           .var.name = "control$min_nuisance")
+  if (!is.null(control$positivity_bound) && !identical(control$positivity_bound, "adaptive")) {
+    checkmate::assert_number(control$positivity_bound, lower = 0, upper = 1,
+                             .var.name = "control$positivity_bound")
+  }
   checkmate::assert_number(
     control$chunk_rows,
     lower = 1,
