@@ -3,7 +3,9 @@
   use_exponential = FALSE,
   reduced_weights = "none",
   reduced_censoring = NULL,
-  sl_library = c("SL.mean", "SL.glm", "SL.glm.interaction", "SL.gam")
+  sl_library = c("SL.mean", "SL.glm", "SL.glm.interaction", "SL.gam"),
+  treatment_sl_library = NULL,
+  treatment_sl_folds = 10
 )
 
 # Defaults for the `control` argument of tmle_estimate().

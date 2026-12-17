@@ -20,6 +20,8 @@
 #' @param a Optional baseline treatment value (`0` or `1`) to intervene on.
 #'   Must be one of the `arms` prepared by [fit_initial()]. Without it, each
 #'   individual keeps their observed treatment.
+#'   In the baseline setting (see Baseline setting), `a = c(1, 0)` estimates
+#'   both arms together, with their risk difference and risk ratio.
 #' @param control A named list of settings for how the estimate is
 #'   computed:
 #'   * `one_step` (`FALSE`): if `TRUE`, return the one-step estimator
@@ -95,8 +97,14 @@
 #' pointwise and simultaneous 95% intervals (`lower_band`, `upper_band`).
 #' The result is a `tmle_baseline` object: `estimate` (a row per cause and
 #' time), `initial_estimate`, `eic` (individuals x targets) and `checks`.
-#' Without `times` and with the default targeting, tmle_estimate() is
-#' unchanged.
+#' With `a = c(1, 0)`, both arms are estimated (the one-step TMLE moves the
+#' hazards of both arms with one norm over all their targets) and
+#' `contrasts` holds the risk difference and risk ratio (first minus, or
+#' over, second arm) for each cause and time, with standard errors from the
+#' EICs (delta method for the ratio) and simultaneous 95% intervals over
+#' the causes and times of each contrast.
+#' Without `times` or `a = c(1, 0)` and with the default targeting,
+#' tmle_estimate() is unchanged.
 #'
 #' @section Parallel computation:
 #' The per-individual computations run in parallel on the
@@ -219,17 +227,23 @@ tmle_estimate <- function(
   .assert_initial_fit(initial_fit)
   .assert_target(target, initial_fit)
   .assert_intervention(intervention, initial_fit)
-  .assert_a(a, initial_fit)
+  if (length(a) == 2) {
+    # both arms together, in the baseline setting (see below)
+    for (aa in a) .assert_a(aa, initial_fit)
+    if (a[1] == a[2]) stop("The two values of `a` must differ.", call. = FALSE)
+  } else {
+    .assert_a(a, initial_fit)
+  }
   control <- .resolve_target_by_state(.tmle_control(control), initial_fit)
-  .assert_reduced_weights(control, initial_fit, a)
+  .assert_reduced_weights(control, initial_fit, a[1])
   checkmate::assert_flag(verbose)
 
   # The baseline setting (survival and competing risks with baseline
-  # covariates only), for several time points or the one-step TMLE; all
-  # other calls are as before.
-  if (!is.null(times) || control$targeting == "one_step_tmle") {
+  # covariates only), for several time points, the one-step TMLE or both
+  # arms with their contrasts; all other calls are as before.
+  if (!is.null(times) || control$targeting == "one_step_tmle" || length(a) == 2) {
     if (!is.null(intervention)) {
-      stop("`times` and control$targeting = \"one_step_tmle\" are for ",
+      stop("`times`, control$targeting = \"one_step_tmle\" and `a = c(1, 0)` are for ",
            "baseline treatment effects (`a`) without an intervention on processes.",
            call. = FALSE)
     }

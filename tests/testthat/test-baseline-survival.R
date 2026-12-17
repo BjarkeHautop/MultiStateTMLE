@@ -97,3 +97,55 @@ test_that("the default call of tmle_estimate() is unchanged in the baseline sett
   expect_s3_class(a, "tmle_estimate")
   expect_false(inherits(a, "tmle_baseline"))
 })
+
+test_that("both arms together give the arms and their contrasts", {
+  fit <- baseline.fit()
+  times <- c(0.5, 1)
+  # iterative: each arm and target on its own, so the same as one arm at a time
+  both <- tmle_estimate(fit, risk(illness, death), a = c(1, 0), times = times)
+  one1 <- tmle_estimate(fit, risk(illness, death), a = 1, times = times)
+  one0 <- tmle_estimate(fit, risk(illness, death), a = 0, times = times)
+  expect_equal(nrow(both$estimate), 8)
+  expect_equal(both$estimate[a == 1]$estimate, one1$estimate$estimate, tolerance = 1e-10)
+  expect_equal(both$estimate[a == 0]$estimate, one0$estimate$estimate, tolerance = 1e-10)
+  expect_equal(dim(both$eic), c(fit$n, 8))
+  # contrasts: the risk difference and ratio of the two arms
+  rd <- both$contrasts[grepl("difference", contrast)]
+  rr <- both$contrasts[grepl("ratio", contrast)]
+  expect_equal(nrow(rd), 4)
+  expect_equal(rd$estimate, one1$estimate$estimate - one0$estimate$estimate, tolerance = 1e-10)
+  expect_equal(rr$estimate, one1$estimate$estimate / one0$estimate$estimate, tolerance = 1e-10)
+  expect_true(all(rd$se > 0) && all(rr$se > 0))
+  expect_true(all(rd$upper_band - rd$lower_band >= rd$upper - rd$lower - 1e-12))
+  # the one-step TMLE moves both arms with one norm and solves all equations
+  os <- tmle_estimate(fit, risk(illness, death), a = c(1, 0), times = times,
+                      control = list(targeting = "one_step_tmle"))
+  expect_true(all(os$checks$converged))
+  crit <- os$checks$se_initial / log(fit$n)
+  expect_true(all(abs(colMeans(os$eic)) <= crit + 1e-12))
+  expect_true(all(abs(os$estimate$estimate - both$estimate$estimate) < both$estimate$se / 2))
+  # a single arm is unchanged by the new code: no contrasts
+  expect_null(one1$contrasts)
+  expect_error(tmle_estimate(fit, risk(death), a = c(1, 1)), "must differ")
+})
+
+test_that("the propensity score can be estimated by super learning", {
+  skip_if_not_installed("SuperLearner")
+  glm.fit <- baseline.fit()
+  set.seed(5)
+  before <- .Random.seed
+  sl.fit <- baseline.fit(control = list(treatment_sl_library = "SL.glm", treatment_sl_folds = 3))
+  expect_identical(.Random.seed, before)
+  # SL.glm alone is the logistic regression of treatment_model
+  expect_equal(sl.fit$tmp_long$pi.A0.1, glm.fit$tmp_long$pi.A0.1, tolerance = 1e-8)
+  expect_named(sl.fit$treatment_fit, c("library", "coef", "cv_risk"))
+  sl2 <- baseline.fit(control = list(treatment_sl_library = c("SL.mean", "SL.glm"),
+                                     treatment_sl_folds = 3))
+  expect_equal(sum(sl2$treatment_fit$coef), 1, tolerance = 1e-8)
+  p <- sl2$tmp_long$pi.A0.1
+  expect_true(all(p > 0 & p < 1))
+  # one value per individual
+  expect_true(all(sl2$tmp_long[, uniqueN(pi.A0.1), by = id]$V1 == 1))
+  est <- tmle_estimate(sl2, risk(death), a = c(1, 0), times = 1)
+  expect_true(all(est$checks$converged))
+})

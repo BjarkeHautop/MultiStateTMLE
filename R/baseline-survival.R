@@ -11,8 +11,9 @@
 #               1{k = j} - (F_j(tau) - F_j(t)) / S(t).
 #
 # tmle_estimate() calls .tmle_baseline() only when asked for several time
-# points (`times`) or for control$targeting = "one_step_tmle"; everything
-# else goes through the general recursion as before.
+# points (`times`), for control$targeting = "one_step_tmle" or for both arms
+# (`a = c(1, 0)`, with risk differences and ratios); everything else goes
+# through the general recursion as before.
 #
 # Targeting: the hazard increment dLambda_k of each cause k is fluctuated as
 # dLambda_k exp(eps h c_k), with h(t, a, W) = 1 / (g(a | W) S_c(t- | a, W))
@@ -207,7 +208,9 @@
 .tmle_baseline <- function(initial_fit, target, times, a, control, verbose) {
   .assert_baseline_fit(
     initial_fit,
-    if (identical(control$targeting, "one_step_tmle")) {
+    if (length(a) > 1) {
+      "Both arms together (`a = c(1, 0)`)"
+    } else if (identical(control$targeting, "one_step_tmle")) {
       "control$targeting = \"one_step_tmle\""
     } else {
       "Several time points (`times`)"
@@ -223,7 +226,9 @@
   }
   checkmate::assert_numeric(times, lower = 0, upper = tau, any.missing = FALSE,
                             min.len = 1, unique = TRUE, sorted = TRUE)
-  setup <- .baseline_setup(initial_fit, a, control)
+  arms <- if (is.null(a)) list(NULL) else as.list(a)
+  setups <- lapply(arms, function(aa) .baseline_setup(initial_fit, aa, control))
+  setup <- setups[[1]]
   bad <- setdiff(target$processes, setup$causes)
   if (length(bad) > 0) {
     stop("Not terminal events of the initial fit: ", paste(bad, collapse = ", "), ".",
@@ -234,28 +239,33 @@
   targets[, label := if (length(times) > 1) paste0(cause, "@", signif(time, 4)) else cause]
   time.rows <- .baseline_time_rows(setup, times)
   n <- setup$n
-  P0 <- setup$P
+  K <- length(setups)
 
-  st <- .baseline_state(setup, P0, targets, time.rows)
-  psi.init <- vapply(st, `[[`, numeric(1), "psi")
-  se.init <- vapply(st, function(x) sqrt(mean(x$eic^2) / n), numeric(1))
-  crit <- control$conv_const * se.init / log(n)
-  solved <- function(st) abs(vapply(st, function(x) mean(x$eic), numeric(1)))
+  st <- lapply(setups, function(su) .baseline_state(su, su$P, targets, time.rows))
+  pn_of <- function(s) vapply(s, function(x) mean(x$eic), numeric(1))
+  psi.init <- lapply(st, function(s) vapply(s, `[[`, numeric(1), "psi"))
+  se.init <- lapply(st, function(s) vapply(s, function(x) sqrt(mean(x$eic^2) / n), numeric(1)))
+  crit <- lapply(se.init, function(se) control$conv_const * se / log(n))
+  solved_all <- function(st) all(unlist(lapply(seq_len(K), function(k) abs(pn_of(st[[k]])) <= crit[[k]])))
 
   if (identical(control$targeting, "one_step_tmle")) {
-    #-- all targets together, in small steps along the universal least
-    #-- favorable submodel
-    P <- P0
+    #-- all targets (of all arms) together, in small steps along the
+    #-- universal least favorable submodel; one norm over all arms, each
+    #-- arm's hazards moved in the direction of its own targets
+    P <- lapply(setups, `[[`, "P")
     step <- control$step_size
-    norm_of <- function(st) sqrt(sum(vapply(st, function(x) mean(x$eic), numeric(1))^2))
+    norm_of <- function(st) sqrt(sum(unlist(lapply(st, pn_of))^2))
     norm <- norm_of(st)
     steps <- 0L
-    converged <- all(solved(st) <= crit)
+    converged <- solved_all(st)
     while (!converged && steps < control$max_steps) {
-      pn <- vapply(st, function(x) mean(x$eic), numeric(1))
-      direction <- Reduce(`+`, lapply(seq_along(st), function(t) st[[t]]$clever * pn[t])) / norm
-      P.new <- .baseline_fluctuate(P, step * setup$h * direction)
-      st.new <- .baseline_state(setup, P.new, targets, time.rows)
+      P.new <- st.new <- vector("list", K)
+      for (k in seq_len(K)) {
+        pn <- pn_of(st[[k]])
+        direction <- Reduce(`+`, lapply(seq_along(st[[k]]), function(t) st[[k]][[t]]$clever * pn[t])) / norm
+        P.new[[k]] <- .baseline_fluctuate(P[[k]], step * setups[[k]]$h * direction)
+        st.new[[k]] <- .baseline_state(setups[[k]], P.new[[k]], targets, time.rows)
+      }
       norm.new <- norm_of(st.new)
       steps <- steps + 1L
       if (norm.new > norm) {
@@ -265,76 +275,121 @@
         next
       }
       P <- P.new; st <- st.new; norm <- norm.new
-      converged <- all(solved(st) <= crit)
+      converged <- solved_all(st)
       if (verbose && steps %% 10 == 0) {
         message("one-step TMLE, step ", steps, ": ||P_n D*|| = ", signif(norm, 3))
       }
     }
-    iter <- stats::setNames(rep(steps, nrow(targets)), targets$label)
-    conv <- stats::setNames(rep(converged, nrow(targets)), targets$label)
+    iter <- lapply(seq_len(K), function(k) stats::setNames(rep(steps, nrow(targets)), targets$label))
+    conv <- lapply(seq_len(K), function(k) stats::setNames(rep(converged, nrow(targets)), targets$label))
     method <- "one_step_tmle"
   } else {
     #-- each target on its own: one eps per cause from its score
-    conv <- iter <- stats::setNames(rep(NA, nrow(targets)), targets$label)
-    st.final <- st
-    for (t in seq_len(nrow(targets))) {
-      P <- P0
-      st.t <- st[t]
-      one <- targets[t]
-      it <- 0L
-      ok <- abs(mean(st.t[[1]]$eic)) <= crit[t]
-      while (!ok && it < control$max_iter) {
-        it <- it + 1L
-        for (k in seq_len(ncol(P))) {
-          x <- setup$h * st.t[[1]]$clever[, k]
-          wk <- setup$at.risk * setup$w * st.t[[1]]$clever[, k]
-          if (all(abs(wk) < 1e-15) || all(abs(x) < 1e-15)) next
-          eps <- tryCatch(stats::uniroot(function(e) {
-            sum(wk * (setup$dN[, k] - pmin(P[, k] * exp(e * x), 1)))
-          }, c(-10, 10), extendInt = "yes", tol = 1e-10)$root,
-          error = function(e) 0)
-          P[, k] <- pmin(P[, k] * exp(eps * x), 1)
+    iter <- conv <- vector("list", K)
+    for (k in seq_len(K)) {
+      su <- setups[[k]]
+      it.k <- conv.k <- stats::setNames(rep(NA, nrow(targets)), targets$label)
+      st.final <- st[[k]]
+      for (t in seq_len(nrow(targets))) {
+        P <- su$P
+        st.t <- st[[k]][t]
+        one <- targets[t]
+        it <- 0L
+        ok <- abs(mean(st.t[[1]]$eic)) <= crit[[k]][t]
+        while (!ok && it < control$max_iter) {
+          it <- it + 1L
+          for (j in seq_len(ncol(P))) {
+            x <- su$h * st.t[[1]]$clever[, j]
+            wk <- su$at.risk * su$w * st.t[[1]]$clever[, j]
+            if (all(abs(wk) < 1e-15) || all(abs(x) < 1e-15)) next
+            eps <- tryCatch(stats::uniroot(function(e) {
+              sum(wk * (su$dN[, j] - pmin(P[, j] * exp(e * x), 1)))
+            }, c(-10, 10), extendInt = "yes", tol = 1e-10)$root,
+            error = function(e) 0)
+            P[, j] <- pmin(P[, j] * exp(eps * x), 1)
+          }
+          st.t <- .baseline_state(su, P, one, time.rows)
+          ok <- abs(mean(st.t[[1]]$eic)) <= crit[[k]][t]
         }
-        st.t <- .baseline_state(setup, P, one, time.rows)
-        ok <- abs(mean(st.t[[1]]$eic)) <= crit[t]
+        st.final[[t]] <- st.t[[1]]
+        it.k[t] <- it
+        conv.k[t] <- ok
       }
-      st.final[[t]] <- st.t[[1]]
-      iter[t] <- it
-      conv[t] <- ok
+      st[[k]] <- st.final
+      iter[[k]] <- it.k
+      conv[[k]] <- conv.k
     }
-    st <- st.final
     method <- "tmle"
   }
-  if (!all(conv)) {
+
+  arm.names <- if (is.null(a)) "" else paste0("a=", a)
+  prefix <- function(k) if (K > 1) paste0(arm.names[k], ":") else ""
+  all.conv <- unlist(lapply(seq_len(K), function(k) stats::setNames(conv[[k]], paste0(prefix(k), names(conv[[k]])))))
+  if (!all(all.conv)) {
     warning("The targeting did not solve the efficient influence curve equation for: ",
-            paste(names(conv)[!conv], collapse = ", "), ".", call. = FALSE)
+            paste(names(all.conv)[!all.conv], collapse = ", "), ".", call. = FALSE)
   }
 
-  psi <- vapply(st, `[[`, numeric(1), "psi")
-  eic <- do.call(cbind, lapply(st, `[[`, "eic"))
-  colnames(eic) <- targets$label
-  se <- sqrt(colMeans(eic^2) / n)
   z <- stats::qnorm(0.975)
-  band <- .simultaneous_quantile(eic, control$band_draws)
-  est <- data.table(
-    target = targets$label, cause = targets$cause, time = targets$time,
-    estimate = psi, se = se, lower = psi - z * se, upper = psi + z * se,
-    lower_band = psi - band * se, upper_band = psi + band * se
-  )
+  psi <- lapply(st, function(s) vapply(s, `[[`, numeric(1), "psi"))
+  eic <- lapply(seq_len(K), function(k) {
+    e <- do.call(cbind, lapply(st[[k]], `[[`, "eic"))
+    colnames(e) <- paste0(prefix(k), targets$label)
+    e
+  })
+  eic.all <- do.call(cbind, eic)
+  se.all <- sqrt(colMeans(eic.all^2) / n)
+  band <- .simultaneous_quantile(eic.all, control$band_draws)
+  est <- rbindlist(lapply(seq_len(K), function(k) {
+    out <- data.table(
+      target = targets$label, cause = targets$cause, time = targets$time,
+      estimate = psi[[k]], se = sqrt(colMeans(eic[[k]]^2) / n)
+    )
+    if (K > 1) out[, a := a[k]]
+    out
+  }))
+  if (K > 1) setcolorder(est, "a")
+  est[, `:=`(lower = estimate - z * se, upper = estimate + z * se,
+             lower_band = estimate - band * se, upper_band = estimate + band * se)]
+
+  #-- contrasts between the two arms: risk difference and risk ratio, with
+  #-- their EICs (delta method) and simultaneous intervals over the targets
+  contrasts <- NULL
+  if (K == 2) {
+    one.contrast <- function(name, value, ic) {
+      se <- sqrt(colMeans(ic^2) / n)
+      q <- .simultaneous_quantile(ic, control$band_draws)
+      data.table(contrast = name, target = targets$label, cause = targets$cause,
+                 time = targets$time, estimate = value, se = se,
+                 lower = value - z * se, upper = value + z * se,
+                 lower_band = value - q * se, upper_band = value + q * se)
+    }
+    p1 <- psi[[1]]; p0 <- psi[[2]]
+    ic.rd <- eic[[1]] - eic[[2]]
+    ic.rr <- sweep(eic[[1]], 2, p0, "/") - sweep(eic[[2]], 2, p1 / p0^2, "*")
+    contrasts <- rbind(
+      one.contrast(paste0("risk difference (", arm.names[1], " - ", arm.names[2], ")"), p1 - p0, ic.rd),
+      one.contrast(paste0("risk ratio (", arm.names[1], " / ", arm.names[2], ")"), p1 / p0, ic.rr)
+    )
+  }
+
+  pick <- function(x) if (K > 1) stats::setNames(unlist(x), colnames(eic.all)) else
+    stats::setNames(x[[1]], targets$label)
   structure(
     list(
       estimate = est,
-      initial_estimate = stats::setNames(psi.init, targets$label),
+      contrasts = contrasts,
+      initial_estimate = pick(psi.init),
       target = target,
       times = times,
       a = a,
       method = method,
-      eic = eic,
+      eic = if (K > 1) eic.all else eic[[1]],
       checks = list(
-        iter = iter,
-        converged = conv,
-        eic_solved_at = stats::setNames(solved(st), targets$label),
-        se_initial = stats::setNames(se.init, targets$label),
+        iter = pick(iter),
+        converged = pick(conv),
+        eic_solved_at = pick(lapply(st, function(s) abs(pn_of(s)))),
+        se_initial = pick(se.init),
         band_quantile = band
       )
     ),
@@ -373,6 +428,10 @@ print.tmle_baseline <- function(x, ...) {
     sep = ""
   )
   print(x$estimate)
+  if (!is.null(x$contrasts)) {
+    cat("\nContrasts:\n")
+    print(x$contrasts)
+  }
   cat("\nTargeting: ", if (all(x$checks$converged)) "converged" else "NOT converged",
       " (", if (x$method == "one_step_tmle") paste(x$checks$iter[1], "steps") else
         paste("at most", max(x$checks$iter), "iterations"), ")\n", sep = "")
