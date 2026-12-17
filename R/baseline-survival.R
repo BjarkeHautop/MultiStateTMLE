@@ -284,39 +284,79 @@
     norm_of <- function(st) { p <- pn_all(st); sqrt(max(0, sum(p * (W %*% p)))) }
     psi_all <- function(st) unlist(lapply(st, function(s) vapply(s, `[[`, numeric(1), "psi")))
     se0 <- unlist(se.init)
-    norm <- norm_of(st)
-    steps <- 0L
-    halvings <- 0L
-    converged <- solved_all(st)
-    while (!converged && steps < control$max_steps) {
+    #-- the direction of each arm at the current state, and the state after
+    #-- a step eps along it (with the norm and the largest move of an
+    #-- estimate, in initial SEs)
+    directions <- function(st, norm) {
       wp <- as.numeric(W %*% pn_all(st))
       offset <- 0L
-      P.new <- st.new <- vector("list", K)
-      for (k in seq_len(K)) {
+      lapply(seq_len(K), function(k) {
         idx <- offset + seq_along(st[[k]])
-        offset <- offset + length(st[[k]])
-        direction <- Reduce(`+`, lapply(seq_along(st[[k]]), function(t)
-          st[[k]][[t]]$clever * wp[idx[t]])) / norm
-        P.new[[k]] <- .baseline_fluctuate(P[[k]], step * setups[[k]]$h * direction)
-        st.new[[k]] <- .baseline_state(setups[[k]], P.new[[k]], targets, time.rows)
+        offset <<- offset + length(st[[k]])
+        Reduce(`+`, lapply(seq_along(st[[k]]), function(t) st[[k]][[t]]$clever * wp[idx[t]])) / norm
+      })
+    }
+    move <- function(P, st, dirs, eps) {
+      P.new <- lapply(seq_len(K), function(k) .baseline_fluctuate(P[[k]], eps * setups[[k]]$h * dirs[[k]]))
+      st.new <- lapply(seq_len(K), function(k) .baseline_state(setups[[k]], P.new[[k]], targets, time.rows))
+      evaluations <<- evaluations + 1L
+      list(P = P.new, st = st.new, norm = norm_of(st.new), eps = eps,
+           jump = max(abs(psi_all(st.new) - psi_all(st)) / pmax(se0, 1e-12)))
+    }
+    ok <- function(r, norm) is.finite(r$norm) && r$norm < norm && r$jump <= control$max_jump
+    norm <- norm_of(st)
+    steps <- 0L
+    evaluations <- 0L
+    converged <- solved_all(st)
+    if (isTRUE(control$line_search)) {
+      #-- line search: along the current direction, the step in [0, hi]
+      #-- that minimizes the norm (optimize()), hi the largest step within
+      #-- max_jump; then a new direction
+      while (!converged && evaluations < control$max_steps) {
+        dirs <- directions(st, norm)
+        hi <- 10 * control$step_size
+        r.hi <- move(P, st, dirs, hi)
+        while (!(is.finite(r.hi$norm) && r.hi$jump <= control$max_jump) && hi > 1e-8) {
+          hi <- hi / 2
+          r.hi <- move(P, st, dirs, hi)
+        }
+        if (hi <= 1e-8) break
+        tried <- list(r.hi)
+        f <- function(e) {
+          r <- move(P, st, dirs, e)
+          tried[[length(tried) + 1]] <<- r
+          if (!is.finite(r$norm) || r$jump > control$max_jump) Inf else r$norm
+        }
+        stats::optimize(f, c(0, hi), tol = hi * 0.02)
+        best <- tried[[which.min(vapply(tried, function(r)
+          if (is.finite(r$norm) && r$jump <= control$max_jump) r$norm else Inf, numeric(1)))]]
+        if (!ok(best, norm)) break
+        P <- best$P; st <- best$st; norm <- best$norm
+        steps <- steps + 1L
+        converged <- solved_all(st)
+        if (verbose) {
+          message("one-step TMLE, line search ", steps, ": norm ", signif(norm, 3),
+                  ", step ", signif(best$eps, 3), " (", evaluations, " evaluations)")
+        }
       }
-      norm.new <- norm_of(st.new)
-      steps <- steps + 1L
-      # a step is taken only if it lowers the norm and moves no estimate by
-      # more than max_jump initial SEs (no collapse of a hazard in one step)
-      jump <- max(abs(psi_all(st.new) - psi_all(st)) / pmax(se0, 1e-12))
-      if (!is.finite(norm.new) || norm.new > norm || jump > control$max_jump) {
-        step <- step / 2
-        halvings <- halvings + 1L
-        if (step < 1e-8) break
-        next
-      }
-      P <- P.new; st <- st.new; norm <- norm.new
-      converged <- solved_all(st)
-      # after a successful step, a somewhat larger one (at most 10 x the first)
-      step <- min(step * control$step_growth, 10 * control$step_size)
-      if (verbose && steps %% 10 == 0) {
-        message("one-step TMLE, step ", steps, ": norm ", signif(norm, 3), ", step size ", signif(step, 3))
+    } else {
+      #-- small steps: halved when they do not lower the norm or move an
+      #-- estimate too far, somewhat larger after a step that is taken
+      step <- control$step_size
+      while (!converged && evaluations < control$max_steps) {
+        r <- move(P, st, directions(st, norm), step)
+        if (!ok(r, norm)) {
+          step <- step / 2
+          if (step < 1e-8) break
+          next
+        }
+        P <- r$P; st <- r$st; norm <- r$norm
+        steps <- steps + 1L
+        converged <- solved_all(st)
+        step <- min(step * control$step_growth, 10 * control$step_size)
+        if (verbose && steps %% 10 == 0) {
+          message("one-step TMLE, step ", steps, ": norm ", signif(norm, 3), ", step size ", signif(step, 3))
+        }
       }
     }
     iter <- lapply(seq_len(K), function(k) stats::setNames(rep(steps, nrow(targets)), targets$label))
@@ -431,6 +471,7 @@
         converged = pick(conv),
         eic_solved_at = pick(lapply(st, function(s) abs(pn_of(s)))),
         se_initial = pick(se.init),
+        evaluations = if (identical(control$targeting, "one_step_tmle")) evaluations else NULL,
         moved_se = pick(lapply(seq_len(K), function(k) (psi[[k]] - psi.init[[k]]) / se.init[[k]])),
         band_quantile = band,
         truncated = stats::setNames(lapply(setups, `[[`, "truncated"),

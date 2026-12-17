@@ -83,6 +83,12 @@
 #'     estimate by more than `max_jump` (`0.5`) initial standard errors, is
 #'     halved; after a step that is taken, the next is `step_growth`
 #'     (`1.25`) times larger, up to 10 x `step_size`.
+#'   * `line_search` (`FALSE`): if `TRUE`, `"one_step_tmle"` takes, along
+#'     each direction, the step that minimizes the norm (with
+#'     [stats::optimize()], at most 10 x `step_size` and within
+#'     `max_jump`) and then recomputes the direction, instead of small
+#'     steps. `max_steps` then bounds the number of evaluations of the
+#'     norm; `checks$evaluations` reports how many were used.
 #'   * `weighted_norm` (`"Sigma"`): the norm of `"one_step_tmle"`:
 #'     `"Sigma"`, weighted by the inverse covariance of the initial
 #'     efficient influence curves (as `weighted.norm = "Sigma"` of the

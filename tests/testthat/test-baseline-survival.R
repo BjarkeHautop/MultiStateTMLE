@@ -184,3 +184,21 @@ test_that("the one-step TMLE: weighted norms, the step guard and moved_se", {
   expect_error(tmle_estimate(fit, risk(death), a = 1, times = 1,
                              control = list(targeting = "one_step_tmle", weighted_norm = "x")))
 })
+
+test_that("the one-step TMLE with a line search", {
+  fit <- baseline.fit()
+  times <- c(0.25, 0.5, 1)
+  small <- tmle_estimate(fit, risk(illness, death), a = 0, times = times,
+                         control = list(targeting = "one_step_tmle"))
+  ls <- tmle_estimate(fit, risk(illness, death), a = 0, times = times,
+                      control = list(targeting = "one_step_tmle", line_search = TRUE))
+  expect_true(all(ls$checks$converged))
+  crit <- ls$checks$se_initial / log(fit$n)
+  expect_true(all(abs(colMeans(ls$eic)) <= crit + 1e-12))
+  expect_true(all(abs(ls$estimate$estimate - small$estimate$estimate) < small$estimate$se / 3))
+  expect_true(ls$checks$evaluations > 0 && small$checks$evaluations > 0)
+  # both arms with contrasts work with it too
+  both <- tmle_estimate(fit, risk(illness, death), a = c(1, 0), times = times,
+                        control = list(targeting = "one_step_tmle", line_search = TRUE))
+  expect_true(all(both$checks$converged))
+})
