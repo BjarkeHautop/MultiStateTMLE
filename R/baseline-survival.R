@@ -100,7 +100,16 @@
       initial_fit$cox_fits[[cens]]
     }
     if (!is.null(fit)) {
-      pc <- .cox_increment(fit, tl, tl[[paste0("dhazard.", cens)]])
+      # under arm a; if the stored fit cannot predict, the observed
+      # increments (the same for those treated with a)
+      pc <- tryCatch(
+        .cox_increment(fit, tl, tl[[paste0("dhazard.", cens)]]),
+        error = function(e) {
+          warning("Censoring hazards under a could not be predicted (", conditionMessage(e),
+                  "); using the observed ones.", call. = FALSE)
+          tl[[paste0("P.", cens)]]
+        }
+      )
       surv.c <- exp(-.run_cumsum(pc, start))
       surv.c <- c(1, surv.c[-N])
       surv.c[first] <- 1
