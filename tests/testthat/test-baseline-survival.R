@@ -217,3 +217,25 @@ test_that("the one-step TMLE moving only along unsolved targets (skip_solved)", 
   expect_error(tmle_estimate(fit, risk(death), a = 1, times = 1,
                              control = list(targeting = "one_step_tmle", skip_solved = "yes")))
 })
+
+test_that("fluctuating a zero hazard increment stays zero where exp() overflows", {
+  out <- MultiStateTMLE:::.baseline_fluctuate(c(0, 0.1, 0.2), c(1e6, 1, -1))
+  expect_equal(out, c(0, min(0.1 * exp(1), 1), 0.2 * exp(-1)))
+  expect_false(anyNA(out))
+})
+
+test_that("the Sigma norm with a floor on its eigenvalues (sigma_floor)", {
+  fit <- baseline.fit()
+  times <- c(0.5, 1)
+  e <- tmle_estimate(fit, risk(illness, death), a = 1, times = times,
+                     control = list(targeting = "one_step_tmle"))
+  nc <- e$checks$norm_condition
+  expect_true(is.finite(nc[["condition"]]) && nc[["condition"]] >= 1)
+  expect_true(nc[["floored"]] >= 0)
+  e0 <- tmle_estimate(fit, risk(illness, death), a = 1, times = times,
+                      control = list(targeting = "one_step_tmle", sigma_floor = 0))
+  expect_true(all(e0$checks$converged))
+  expect_true(all(abs(e0$estimate$estimate - e$estimate$estimate) < e$estimate$se / 3))
+  expect_error(tmle_estimate(fit, risk(death), a = 1, times = 1,
+                             control = list(targeting = "one_step_tmle", sigma_floor = 2)))
+})

@@ -26,6 +26,7 @@
   step_size = 0.1,
   max_steps = 500,
   weighted_norm = "Sigma",
+  sigma_floor = 1e-3,
   line_search = FALSE,
   skip_solved = FALSE,
   step_growth = 1.25,
@@ -85,6 +86,8 @@
                            .var.name = "control$weighted_norm")
   checkmate::assert_flag(control$line_search, .var.name = "control$line_search")
   checkmate::assert_flag(control$skip_solved, .var.name = "control$skip_solved")
+  checkmate::assert_number(control$sigma_floor, lower = 0, upper = 1,
+                           .var.name = "control$sigma_floor")
   checkmate::assert_number(control$step_growth, lower = 1, finite = TRUE,
                            .var.name = "control$step_growth")
   checkmate::assert_number(control$max_jump, lower = 0, .var.name = "control$max_jump")

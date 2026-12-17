@@ -208,8 +208,13 @@
 
 # The hazard increments after multiplying by exp(x) (rows x causes),
 # kept in [0, 1].
+# A zero increment stays zero also where exp(x) overflows (0 * Inf would
+# be NaN): with large weights h (a bounded censoring survival) the
+# exponent can exceed what exp() can represent.
 .baseline_fluctuate <- function(P, x) {
-  pmin(P * exp(x), 1)
+  out <- pmin(P * exp(x), 1)
+  out[P == 0] <- 0
+  out
 }
 
 .tmle_baseline <- function(initial_fit, target, times, a, control, verbose) {
@@ -271,15 +276,21 @@
                 none = diag(ncol(eic0)),
                 sigma = diag(1 / pmax(colMeans(eic0^2), 1e-12), ncol(eic0)),
                 Sigma = {
+                  #-- the inverse covariance, with the eigenvalues of the
+                  #-- correlation matrix bounded below by sigma_floor times
+                  #-- the largest: targets whose EICs are nearly identical
+                  #-- (e.g. a cause with no events between two times) would
+                  #-- otherwise make the norm steer by their tiny differences
                   S <- crossprod(eic0) / n
-                  Si <- tryCatch(solve(S), error = function(e) NULL)
-                  if (is.null(Si)) {
-                    Si <- solve(S + diag(1e-6 * max(diag(S)), ncol(S)))
-                    warning("The covariance of the efficient influence curves was singular; ",
-                            "a small ridge was added for the weighted norm.", call. = FALSE)
-                  }
-                  Si
+                  d <- sqrt(pmax(diag(S), 1e-24))
+                  ev <- eigen(S / outer(d, d), symmetric = TRUE)
+                  vals <- pmax(ev$values, max(control$sigma_floor, 1e-12) * max(ev$values))
+                  floored <- sum(ev$values < control$sigma_floor * max(ev$values))
+                  sweep(sweep(ev$vectors %*% (t(ev$vectors) / vals), 1, d, "/"), 2, d, "/")
                 })
+    norm.condition <- if (identical(control$weighted_norm, "Sigma")) {
+      c(condition = max(ev$values) / max(min(ev$values), 1e-300), floored = floored)
+    }
     pn_all <- function(st) unlist(lapply(st, pn_of))
     norm_of <- function(st) { p <- pn_all(st); sqrt(max(0, sum(p * (W %*% p)))) }
     psi_all <- function(st) unlist(lapply(st, function(s) vapply(s, `[[`, numeric(1), "psi")))
@@ -392,11 +403,19 @@
             x <- su$h * st.t[[1]]$clever[, j]
             wk <- su$at.risk * su$w * st.t[[1]]$clever[, j]
             if (all(abs(wk) < 1e-15) || all(abs(x) < 1e-15)) next
+            #-- the interval scaled to the weights, so that exp() does not
+            #-- overflow at its ends; a failed search is reported, not
+            #-- silently taken as no update
+            lim <- 10 / max(1, max(abs(x)))
             eps <- tryCatch(stats::uniroot(function(e) {
-              sum(wk * (su$dN[, j] - pmin(P[, j] * exp(e * x), 1)))
-            }, c(-10, 10), extendInt = "yes", tol = 1e-10)$root,
-            error = function(e) 0)
-            P[, j] <- pmin(P[, j] * exp(eps * x), 1)
+              sum(wk * (su$dN[, j] - .baseline_fluctuate(P[, j], e * x)))
+            }, c(-lim, lim), extendInt = "yes", tol = 1e-12)$root,
+            error = function(e) {
+              warning("The targeting step for ", targets$label[t], " failed: ", conditionMessage(e),
+                      call. = FALSE)
+              0
+            })
+            P[, j] <- .baseline_fluctuate(P[, j], eps * x)
           }
           st.t <- .baseline_state(su, P, one, time.rows)
           ok <- abs(mean(st.t[[1]]$eic)) <= crit[[k]][t]
@@ -481,6 +500,7 @@
         eic_solved_at = pick(lapply(st, function(s) abs(pn_of(s)))),
         se_initial = pick(se.init),
         evaluations = if (identical(control$targeting, "one_step_tmle")) evaluations else NULL,
+        norm_condition = if (identical(control$targeting, "one_step_tmle")) norm.condition else NULL,
         moved_se = pick(lapply(seq_len(K), function(k) (psi[[k]] - psi.init[[k]]) / se.init[[k]])),
         band_quantile = band,
         truncated = stats::setNames(lapply(setups, `[[`, "truncated"),

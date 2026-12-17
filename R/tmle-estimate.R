@@ -101,6 +101,14 @@
 #'     variance; `"none"`, the Euclidean norm. `checks$moved_se` gives how
 #'     far each estimate moved from the initial one, in initial standard
 #'     errors.
+#'   * `sigma_floor` (`1e-3`): with `weighted_norm = "Sigma"`, the
+#'     eigenvalues of the correlation matrix of the initial efficient
+#'     influence curves are bounded below by `sigma_floor` times the
+#'     largest before inverting, so that nearly identical targets (a cause
+#'     with no events between two of `times`) do not make the norm steer by
+#'     their tiny differences. `0` is the plain inverse.
+#'     `checks$norm_condition` gives the condition number and how many
+#'     eigenvalues were bounded.
 #'   * `band_draws` (`10000`): draws for the simultaneous intervals over the
 #'     targets in the baseline setting.
 #'   * `min_nuisance` (`1e-3`): in the baseline setting, the propensity
