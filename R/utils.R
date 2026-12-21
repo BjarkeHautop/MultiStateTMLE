@@ -140,10 +140,12 @@
   screen_two_way = FALSE,
   max_count = 5,
   cut_tk = 10,
+  linear = NULL,
   support = 0.01,
   reduce_states = TRUE,
   drop = NULL,
   # penalty
+  penalty = "lasso",
   penalize_time = 0,
   penalize_treatment = FALSE,
   npenalize_vars = NULL,

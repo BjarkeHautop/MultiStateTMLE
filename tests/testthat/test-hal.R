@@ -554,3 +554,129 @@ test_that("rare processes get at most one time knot per events_per_time_knot eve
                                         cut_time = 6))
   expect_gt(length(fit$hal_fits$death$knots$time), max(1, floor(deaths / 25)))
 })
+
+test_that("penalty = \"none\" is the Poisson MLE of the basis and the linear terms", {
+  skip_if_not_installed("glmnet")
+  fit <- fit_initial(
+    illness_death,
+    models = hal.models(
+      illness.fit = "cox",
+      death = death ~ treatment + biomarker + illness
+    ),
+    tau = 1,
+    hal_control = list(
+      penalty = "none",
+      linear = "biomarker",
+      two_way = NULL,
+      knots = list(time = c(0.25, 0.5, 0.75)),
+      support = 0,
+      v_folds = 3,
+      seed = 1
+    )
+  )
+  hal <- fit$hal_fits$death
+  expect_s3_class(hal, "hal_fit")
+  expect_identical(names(hal$beta_linear), "biomarker")
+  expect_true(hal$converged)
+  expect_true(is.finite(hal$cv_loss))
+  # No knots of the linear variable.
+  expect_null(hal$knots$biomarker)
+
+  # The same likelihood by glm on the expanded rows.
+  tl <- fit$tmp_long
+  d <- tl[time <= final.time]
+  d[, event := 1 * (time == time.obs & delta == 2)]
+  d[, rt := time - tstart]
+  d <- d[rt > 0]
+  glm.fit <- glm(
+    event ~ I(tstart >= 0.25) + I(tstart >= 0.5) + I(tstart >= 0.75) +
+      I(treatment >= 1) + I(illness >= 1) + biomarker,
+    offset = log(rt),
+    family = poisson,
+    data = d
+  )
+  expect_equal(
+    unname(c(hal$intercept, hal$beta, hal$beta_linear)),
+    unname(coef(glm.fit)),
+    tolerance = 1e-6
+  )
+  # The hazard increments carry the linear term.
+  expect_equal(
+    tl$P.death,
+    exp(.hal_lp(hal, tl)) * tl$dhazard.death,
+    tolerance = 1e-12
+  )
+})
+
+test_that("penalty = \"none\" with the true terms gives estimates close to Cox", {
+  skip_on_cran()
+  skip_if_not_installed("glmnet")
+  skip_if_not_installed("simevent")
+  data <- simulate.illness.death(1000, seed = 11)
+  fit.cox <- fit_initial(data, models = illness.death.models, tau = 1)
+  fit.glm <- fit_initial(
+    data,
+    models = list(
+      hazard_model(illness ~ biomarker, limit = 1, fit = "hal"),
+      hazard_model(death ~ biomarker + illness, fit = "hal"),
+      censoring ~ biomarker
+    ),
+    tau = 1,
+    hal_control = list(penalty = "none", linear = "biomarker", two_way = NULL, seed = 1)
+  )
+  expect_lt(
+    abs(fit.glm$hal_fits$death$beta_linear[["biomarker"]] -
+      coef(fit.cox$cox_fits$death)[["biomarker"]]),
+    0.15
+  )
+  for (alpha in c(1, 0.5)) {
+    cox <- tmle_estimate(fit.cox, risk(death), scale_intensity(illness = alpha))
+    glm <- tmle_estimate(fit.glm, risk(death), scale_intensity(illness = alpha))
+    se <- cox$estimate$se[1]
+    expect_lt(abs(glm$initial_estimate[1] - cox$initial_estimate[1]), 0.5 * se)
+    expect_lt(abs(glm$estimate$estimate[1] - cox$estimate$estimate[1]), 0.5 * se)
+  }
+})
+
+test_that("a library can mix unpenalized and penalized variants", {
+  skip_if_not_installed("glmnet")
+  fit <- fit_initial(
+    fixture.data(150),
+    models = hal.models(),
+    tau = 1,
+    hal_control = list(
+      seed = 1,
+      v_folds = 3,
+      library = list(
+        glm = list(penalty = "none", linear = "biomarker", two_way = NULL, cut_time = 3),
+        hal = list()
+      )
+    )
+  )
+  hf <- fit$hal_fits$death
+  expect_true(hf$variant %in% c("glm", "hal"))
+  expect_true(all(is.finite(hf$variant_cv_loss)))
+  expect_true(all(is.finite(fit$tmp_long$P.death)))
+})
+
+test_that("linear and penalty are checked", {
+  skip_if_not_installed("glmnet")
+  expect_error(
+    fit_initial(
+      fixture.data(100),
+      models = hal.models(),
+      tau = 1,
+      hal_control = list(linear = "illness")
+    ),
+    "baseline covariates"
+  )
+  expect_error(
+    fit_initial(
+      fixture.data(100),
+      models = hal.models(),
+      tau = 1,
+      hal_control = list(penalty = "ridge")
+    ),
+    "must be"
+  )
+})

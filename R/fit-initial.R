@@ -179,6 +179,9 @@
 #'   `k` up to this.
 #' * `cut_tk` (10): number of knots of the time of an event in
 #'   `event_time(<process>)`, quantiles of its observed times up to `tau`.
+#' * `linear` (`NULL`): baseline covariates that enter as linear main terms
+#'   (their value times a coefficient) instead of indicators at knots, and in
+#'   no products, such as `linear = "age"`. Not for counts or event times.
 #' * `reduce_states` (`TRUE`): whether the state space is reduced to what the
 #'   selected basis tells apart (a setting for all processes).
 #' * `drop` (`NULL`): processes that may be dropped from the state space
@@ -191,6 +194,14 @@
 #'   larger than this (in GB).
 #' * `support` (0.01): basis functions that are 1, or 0, in fewer than this
 #'   share of the rows are dropped.
+#' * `penalty` (`"lasso"`): `"none"` fits the basis (and the `linear`
+#'   terms) by unpenalized Poisson regression ([stats::glm.fit()]) instead
+#'   of glmnet, without a lambda: a parametric model with a piecewise
+#'   constant baseline intensity (the time knots), such as the correct model
+#'   of a simulation, through the same path as HAL. Use few knots, as an
+#'   unpenalized fit with many is unstable; a warning is given if it does
+#'   not converge. Its cross-validated loss on the same folds lets a
+#'   `library` choose between unpenalized and penalized variants.
 #' * `penalize_time` (0): the share of the time indicators that are
 #'   penalized (0: none, an unpenalized baseline intensity; 1: all).
 #' * `penalize_treatment` (`FALSE`): whether the main effect of the
