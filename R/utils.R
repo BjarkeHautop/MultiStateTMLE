@@ -146,6 +146,7 @@
   drop = NULL,
   # penalty
   penalty = "lasso",
+  relax_states = FALSE,
   penalize_time = 0,
   penalize_treatment = FALSE,
   npenalize_vars = NULL,

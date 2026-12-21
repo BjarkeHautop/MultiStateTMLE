@@ -583,6 +583,12 @@
   if (length(settings$npenalize_vars) > 0) {
     pf[main & columns$var1 %in% settings$npenalize_vars] <- 0
   }
+  # relax_states, second stage: the main terms of state variables selected
+  # by the first stage are unpenalized (settings$.free: var1, k1).
+  if (!is.null(settings$.free) && nrow(settings$.free) > 0) {
+    key <- paste(columns$var1, columns$k1)
+    pf[main & key %in% paste(settings$.free$var1, settings$.free$k1)] <- 0
+  }
   share <- settings$penalize_time
   time <- which(main & columns$var1 == "time")
   if (share < 1 && length(time) > 0) {
@@ -614,6 +620,22 @@
 # a small penalty on the unpenalized terms. Returns list(fit, fallback),
 # fallback 0 if none was needed, NULL fit if all failed.
 .hal_glmnet <- function(X, D, RT, penalty, lambda, settings) {
+  # The unpenalized time steps I(t >= k_1), I(t >= k_2), ... are nested and
+  # strongly correlated, which can make coordinate descent need very many
+  # iterations. glmnet gets the interval indicators I(k_j <= t < k_j+1)
+  # instead (the same space, X %*% M), and the coefficients are mapped back
+  # (beta = M %*% gamma). For unpenalized columns this is exactly the same
+  # fit; settings$.tcols are their indices, ordered by knot.
+  tcols <- settings$.tcols
+  M <- NULL
+  if (length(tcols) > 1 && !isFALSE(settings$.reparam_time) && all(penalty[tcols] == 0)) {
+    M <- Matrix::Diagonal(ncol(X))
+    M <- methods::as(M, "CsparseMatrix")
+    for (j in seq_len(length(tcols) - 1)) {
+      M[tcols[j + 1], tcols[j]] <- -1
+    }
+    X <- X %*% M
+  }
   try.fit <- function(pf, maxit) {
     fit <- tryCatch(
       suppressWarnings(glmnet::glmnet(
@@ -628,7 +650,15 @@
       )),
       error = function(e) NULL
     )
-    if (is.null(fit) || all(!is.finite(fit$lambda))) NULL else fit
+    if (is.null(fit) || all(!is.finite(fit$lambda))) {
+      return(NULL)
+    }
+    if (!is.null(M)) {
+      b <- M %*% fit$beta
+      dimnames(b) <- dimnames(fit$beta)
+      fit$beta <- methods::as(b, "CsparseMatrix")
+    }
+    fit
   }
   # With many unpenalized columns (the nested time steps and the main terms
   # in npenalize_vars), coordinate descent can need far more iterations at
@@ -879,6 +909,10 @@
     return(structure(out, class = "hal_fit"))
   }
 
+  # The unpenalized time steps, ordered by knot, for .hal_glmnet().
+  tmain <- which(is.na(columns$var2) & columns$var1 == "time")
+  settings$.tcols <- tmain[order(columns$k1[tmain])]
+
   all <- collapse(seq_len(nrow(by.id)))
   lambda <- settings$lambda
   if (!is.null(lambda)) {
@@ -951,6 +985,41 @@
   }
   b <- split.beta(beta)
   beta <- b$beta
+
+  # relax_states: the main terms of state variables (counts and event-time
+  # variables) that this fit selects are refitted unpenalized, the rest
+  # penalized as before, with lambda chosen again by CV on the same folds.
+  if (isTRUE(settings$relax_states) && is.null(settings$.free)) {
+    state.vars <- c(settings$.count_names, settings$.T_names)
+    sel <- is.na(columns$var2) & columns$var1 %in% state.vars & beta != 0
+    free <- columns[sel, c("var1", "k1")]
+    if (nrow(free) > 0) {
+      second <- .hal_fit_one(
+        d,
+        vars,
+        utils::modifyList(settings, list(.free = free, .tcols = NULL)),
+        A0.name,
+        folds,
+        name,
+        verbose
+      )
+      second$relaxed <- list(
+        free = paste0(free$var1, ">=", vapply(seq_len(nrow(free)), function(i) {
+          signif(knots[[free$var1[i]]][free$k1[i]], 4)
+        }, numeric(1))),
+        lambda_first = lambda[pick],
+        cv_loss_first = cv$cv_loss[pick]
+      )
+      if (verbose) {
+        message(
+          "HAL model of ", name, ": relax_states freed ", nrow(free),
+          " state terms (", paste(second$relaxed$free, collapse = ", "), ")"
+        )
+      }
+      return(second)
+    }
+  }
+
   if (verbose) {
     message(
       "HAL model of ", name, ": ", nrow(columns), " basis functions on ",
@@ -1056,6 +1125,7 @@
     settings <- .hal_settings(hal_control, name)
     # The processes whose counts are covariates: basis I(N >= k).
     settings$.count_names <- count.names
+    settings$.T_names <- T.names
     settings$.A0_name <- A0.name
     code <- fit_types[[name]][["delta"]]
     vars <- .hal_variables(fit_types[[name]][["model"]], name, T.names)

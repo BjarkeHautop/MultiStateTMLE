@@ -202,6 +202,13 @@
 #'   unpenalized fit with many is unstable; a warning is given if it does
 #'   not converge. Its cross-validated loss on the same folds lets a
 #'   `library` choose between unpenalized and penalized variants.
+#' * `relax_states` (`FALSE`): a second stage after the HAL fit: the main
+#'   terms of state variables (counts and `event_time()` variables) that it
+#'   selects are left unpenalized, the other basis functions penalized as
+#'   before, and lambda is chosen again by cross-validation on the same
+#'   folds. The selected history effects are then not shrunk, while those
+#'   not selected stay out. `hal_fits$<process>$relaxed` lists the freed
+#'   terms.
 #' * `penalize_time` (0): the share of the time indicators that are
 #'   penalized (0: none, an unpenalized baseline intensity; 1: all).
 #' * `penalize_treatment` (`FALSE`): whether the main effect of the
