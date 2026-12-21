@@ -630,9 +630,14 @@
     )
     if (is.null(fit) || all(!is.finite(fit$lambda))) NULL else fit
   }
+  # With many unpenalized columns (the nested time steps and the main terms
+  # in npenalize_vars), coordinate descent can need far more iterations at
+  # the first lambda, where it starts from zero: more iterations come before
+  # any penalty on the unpenalized terms (fallback 2).
   attempts <- list(
     list(pf = penalty, maxit = settings$maxit),
     list(pf = penalty, maxit = 10 * settings$maxit),
+    list(pf = penalty, maxit = 100 * settings$maxit),
     list(pf = pmax(penalty, 1e-3), maxit = settings$maxit),
     list(pf = pmax(penalty, 1e-2), maxit = settings$maxit)
   )
@@ -967,8 +972,9 @@
     lambda_cv = lambda[pick],
     cv = cv,
     # The CV loss of this variant, for the choice between variants; a
-    # glmnet fallback counts against it, as in fit.hal().
-    cv_loss = cv$cv_loss[pick] + if (full$fallback > 1) 1e4 else 0,
+    # glmnet fallback with a penalty on the unpenalized terms (3 or 4)
+    # counts against it, as in fit.hal().
+    cv_loss = cv$cv_loss[pick] + if (full$fallback > 2) 1e4 else 0,
     fallback = full$fallback,
     n_patterns = nrow(patterns),
     n_events = n.events,
