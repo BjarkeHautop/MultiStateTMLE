@@ -47,6 +47,76 @@
   setdiff(names(hal_control), names(.hal_control_defaults))
 }
 
+# hal_control with the `terms` of its library variants (and its common
+# `terms`) given as the variables of each process's model: `terms` is a
+# one-sided formula of terms as written in the models (`models`, the
+# hazard_model()s), or a list of them by process; the terms of the model
+# of each process become the variables in `formulas` (the same models with
+# event_time() terms replaced by their jump time variables), term by term.
+# Returns hal_control with each `terms` a list of variable names by process.
+.hal_resolve_terms <- function(hal_control, models, formulas) {
+  labels.of <- function(f) attr(stats::terms(f), "term.labels")
+  resolve <- function(given, where) {
+    if (is.null(given)) {
+      return(NULL)
+    }
+    if (inherits(given, "formula")) {
+      given <- stats::setNames(rep(list(given), length(models)), names(models))
+      strict <- FALSE
+    } else {
+      checkmate::assert_list(given, types = "formula", names = "unique", .var.name = where)
+      unknown <- setdiff(names(given), names(models))
+      if (length(unknown) > 0) {
+        stop(where, " names ", paste(unknown, collapse = ", "),
+             ", which are not processes.", call. = FALSE)
+      }
+      strict <- TRUE
+    }
+    all.given <- unique(unlist(lapply(given, labels.of)))
+    in.some <- unique(unlist(lapply(models, function(m) labels.of(m$formula))))
+    missing <- setdiff(all.given, in.some)
+    if (length(missing) > 0) {
+      stop(where, " has terms that no model has: ", paste(missing, collapse = ", "),
+           ". Write them as in the hazard_model() formulas.", call. = FALSE)
+    }
+    out <- lapply(stats::setNames(nm = names(given)), function(name) {
+      orig <- labels.of(models[[name]]$formula)
+      new <- labels.of(formulas[[name]])
+      g <- labels.of(given[[name]])
+      if (strict && length(setdiff(g, orig)) > 0) {
+        stop(where, "$", name, " has terms that the model of ", name, " does not have: ",
+             paste(setdiff(g, orig), collapse = ", "), ".", call. = FALSE)
+      }
+      new[orig %in% g]
+    })
+    out
+  }
+  if (!is.null(hal_control$terms)) {
+    hal_control$terms <- resolve(hal_control$terms, "hal_control$terms")
+  }
+  # Settings for one process: its terms as a list with that process.
+  for (name in intersect(names(hal_control), names(models))) {
+    if (is.list(hal_control[[name]]) && inherits(hal_control[[name]]$terms, "formula")) {
+      hal_control[[name]]$terms <- resolve(
+        stats::setNames(list(hal_control[[name]]$terms), name),
+        paste0("hal_control$", name, "$terms")
+      )
+    }
+  }
+  if (!is.null(hal_control$library) && is.list(hal_control$library)) {
+    for (i in seq_along(hal_control$library)) {
+      entry <- hal_control$library[[i]]
+      if (is.list(entry) && !is.null(entry$terms)) {
+        hal_control$library[[i]]$terms <- resolve(
+          entry$terms,
+          paste0("hal_control$library[[", i, "]]$terms")
+        )
+      }
+    }
+  }
+  hal_control
+}
+
 # hal_control$library with its named presets (.hal_presets) replaced by
 # their settings: the library may be a character vector of preset names or
 # a list whose entries are preset names or lists of settings. Entries are
@@ -1148,10 +1218,16 @@
       library <- list(default = list())
     }
     variants <- lapply(library, function(changes) {
+      settings.v <- utils::modifyList(settings, changes)
+      # The variant's terms (variables) of this model, if it names them.
+      vars.v <- vars
+      if (!is.null(settings.v$terms[[name]])) {
+        vars.v <- intersect(vars, settings.v$terms[[name]])
+      }
       .hal_fit_one(
         d,
-        vars,
-        utils::modifyList(settings, changes),
+        vars.v,
+        settings.v,
         A0.name,
         folds,
         name,

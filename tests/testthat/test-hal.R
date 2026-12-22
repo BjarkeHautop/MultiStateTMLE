@@ -704,3 +704,58 @@ test_that("relax_states frees the selected state terms and chooses lambda again"
   )
   expect_null(plain$hal_fits$death$relaxed)
 })
+
+test_that("library variants can use subsets of the terms, also event_time() terms", {
+  skip_if_not_installed("glmnet")
+  models <- hal.models(
+    illness.fit = "cox",
+    death = death ~ biomarker + illness + I(event_time(illness, 1) > 0.5)
+  )
+  glm <- list(penalty = "none", linear = "biomarker", two_way = NULL)
+  fit <- fit_initial(
+    illness_death,
+    models = models,
+    tau = 1,
+    hal_control = list(
+      seed = 1,
+      v_folds = 3,
+      library = list(
+        glm.small = c(glm, list(terms = list(death = ~ biomarker))),
+        glm.time = c(glm, list(terms = list(death = ~ biomarker + illness +
+          I(event_time(illness, 1) > 0.5)))),
+        hal = list()
+      )
+    ),
+    verbose = FALSE
+  )
+  hal <- fit$hal_fits$death
+  losses <- hal$variant_cv_loss
+  expect_named(losses, c("glm.small", "glm.time", "hal"))
+  expect_true(all(is.finite(losses)))
+  expect_identical(hal$variant, names(losses)[which.min(losses)])
+
+  # Each variant on its own: its variables.
+  one <- function(terms) {
+    fit_initial(
+      illness_death,
+      models = models,
+      tau = 1,
+      hal_control = c(glm, list(seed = 1, v_folds = 3, terms = terms))
+    )$hal_fits$death
+  }
+  small <- one(list(death = ~ biomarker))
+  expect_identical(small$vars, "biomarker")
+  timed <- one(~ biomarker + I(event_time(illness, 1) > 0.5))
+  expect_true(any(grepl("^T\\.illness", timed$vars)))
+  expect_false("illness" %in% timed$vars)
+
+  expect_error(
+    fit_initial(
+      illness_death,
+      models = models,
+      tau = 1,
+      hal_control = list(terms = list(death = ~ age))
+    ),
+    "no model has"
+  )
+})

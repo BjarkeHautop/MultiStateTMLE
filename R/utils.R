@@ -141,6 +141,7 @@
   max_count = 5,
   cut_tk = 10,
   linear = NULL,
+  terms = NULL,
   support = 0.01,
   reduce_states = TRUE,
   drop = NULL,
