@@ -182,6 +182,12 @@
 #' * `linear` (`NULL`): baseline covariates that enter as linear main terms
 #'   (their value times a coefficient) instead of indicators at knots, and in
 #'   no products, such as `linear = "age"`. Not for counts or event times.
+#' * `first_order` (`NULL`): baseline covariates that enter as first-order
+#'   splines (piecewise linear, as `smoothness_orders = 1` of hal9001): the
+#'   value and `(x - k)+` at `cut_one_way` knots `k` (quantiles of the
+#'   values over individuals), penalized, and in no products, such as
+#'   `first_order = "age"`. A smooth effect then needs fewer basis functions
+#'   than the zero-order indicators. Not for counts or event times.
 #' * `reduce_states` (`TRUE`): whether the state space is reduced to what the
 #'   selected basis tells apart (a setting for all processes).
 #' * `drop` (`NULL`): processes that may be dropped from the state space

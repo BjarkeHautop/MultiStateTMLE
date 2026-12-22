@@ -659,6 +659,78 @@ test_that("a library can mix unpenalized and penalized variants", {
   expect_true(all(is.finite(fit$tmp_long$P.death)))
 })
 
+test_that("first_order: first-order splines of a baseline covariate (the Poisson MLE, and lp)", {
+  skip_if_not_installed("glmnet")
+  fit <- fit_initial(
+    illness_death,
+    models = hal.models(
+      illness.fit = "cox",
+      death = death ~ treatment + biomarker + illness
+    ),
+    tau = 1,
+    hal_control = list(
+      penalty = "none",
+      first_order = "biomarker",
+      cut_one_way = 3,
+      two_way = NULL,
+      knots = list(time = c(0.25, 0.5, 0.75)),
+      support = 0,
+      v_folds = 3,
+      seed = 1
+    )
+  )
+  hal <- fit$hal_fits$death
+  expect_identical(names(hal$beta_linear), "biomarker")
+  expect_null(hal$knots$biomarker)
+  expect_true(nrow(hal$hinges) >= 1)
+  expect_identical(unique(hal$hinges$var), "biomarker")
+  expect_length(hal$beta_hinge, nrow(hal$hinges))
+
+  # The same likelihood by glm, with the hinges (biomarker - k)+.
+  tl <- fit$tmp_long
+  d <- tl[time <= final.time]
+  d[, event := 1 * (time == time.obs & delta == 2)]
+  d[, rt := time - tstart]
+  d <- d[rt > 0]
+  H <- sapply(hal$hinges$knot, function(k) pmax(d$biomarker - k, 0))
+  glm.fit <- glm(
+    d$event ~ I(d$tstart >= 0.25) + I(d$tstart >= 0.5) + I(d$tstart >= 0.75) +
+      I(d$treatment >= 1) + I(d$illness >= 1) + d$biomarker + H,
+    offset = log(d$rt),
+    family = poisson
+  )
+  expect_equal(
+    unname(c(hal$intercept, hal$beta, hal$beta_linear, hal$beta_hinge)),
+    unname(coef(glm.fit)),
+    tolerance = 1e-6
+  )
+  # The hazard increments carry the splines.
+  expect_equal(
+    tl$P.death,
+    exp(.hal_lp(hal, tl)) * tl$dhazard.death,
+    tolerance = 1e-12
+  )
+  # Penalized, and in a library, it runs.
+  fit2 <- fit_initial(
+    fixture.data(150),
+    models = hal.models(),
+    tau = 1,
+    hal_control = list(seed = 1, v_folds = 3, library = list(
+      fo = list(first_order = "biomarker"), hal = list()))
+  )
+  expect_true(fit2$hal_fits$death$variant %in% c("fo", "hal"))
+  expect_true(all(is.finite(fit2$tmp_long$P.death)))
+  expect_error(
+    fit_initial(
+      fixture.data(100),
+      models = hal.models(),
+      tau = 1,
+      hal_control = list(first_order = "illness")
+    ),
+    "baseline covariates"
+  )
+})
+
 test_that("linear and penalty are checked", {
   skip_if_not_installed("glmnet")
   expect_error(

@@ -471,9 +471,10 @@
   # each), or all values at risk if they are few. Counts of processes:
   # 1, ..., max_count (up to the largest count at risk), I(N >= k).
   first <- !duplicated(d$id)
-  # Variables in `linear` enter as linear main terms only (no knots, no
-  # products), see .hal_fit_one().
-  for (v in setdiff(vars, settings$linear)) {
+  # Variables in `linear` enter as linear main terms only, and those in
+  # `first_order` as first-order splines (no zero-order knots, no products),
+  # see .hal_fit_one().
+  for (v in setdiff(vars, c(settings$linear, settings$first_order))) {
     knots[[v]] <- if (!is.null(user[[v]])) {
       sort(unique(user[[v]]))
     } else if (v %in% settings$.count_names) {
@@ -784,8 +785,23 @@
   columns <- basis$columns
 
   # Variables that enter linearly (their values, not knot intervals, make
-  # the patterns).
-  linear <- intersect(settings$linear, vars)
+  # the patterns), and first-order splines: x and (x - k)+ at knots k of
+  # the variable (quantiles of its values over individuals, as for
+  # zero-order knots), as smoothness_orders = 1 of hal9001.
+  first.order <- intersect(settings$first_order, vars)
+  linear <- union(intersect(settings$linear, vars), first.order)
+  first.row <- !duplicated(d$id)
+  hinges <- rbindlist(lapply(first.order, function(v) {
+    x <- as.numeric(d[[v]][first.row])
+    k <- .hal_knots_of(x, settings$cut_one_way)
+    # a knot at or below the smallest value gives x - k, linear in x
+    k <- k[k > min(x)]
+    if (length(k) == 0) return(NULL)
+    data.table(var = v, knot = k)
+  }))
+  if (nrow(hinges) == 0) {
+    hinges <- data.table(var = character(), knot = numeric())
+  }
 
   # Collapse to (individual, pattern) and to patterns.
   pat.vars <- c(names(knots), linear)
@@ -846,13 +862,21 @@
     X <- cbind(X, Matrix::Matrix(as.matrix(patterns[, linear, with = FALSE]), sparse = TRUE))
     penalty <- c(penalty, ifelse(linear %in% settings$npenalize_vars, 0, 1))
   }
+  # The first-order splines (x - k)+ after them, penalized.
+  if (nrow(hinges) > 0) {
+    H <- vapply(seq_len(nrow(hinges)), function(j)
+      pmax(as.numeric(patterns[[hinges$var[j]]]) - hinges$knot[j], 0), numeric(nrow(patterns)))
+    X <- cbind(X, Matrix::Matrix(matrix(H, nrow = nrow(patterns)), sparse = TRUE))
+    penalty <- c(penalty, rep(1, nrow(hinges)))
+  }
   # The coefficients of the basis functions and of the linear terms, from
   # those of the columns of X.
   split.beta <- function(b) {
     beta <- b[seq_len(n.basis)]
     names(beta) <- .hal_column_names(columns, knots)
     beta.linear <- stats::setNames(b[n.basis + seq_along(linear)], linear)
-    list(beta = beta, beta_linear = beta.linear)
+    beta.hinge <- b[n.basis + length(linear) + seq_len(nrow(hinges))]
+    list(beta = beta, beta_linear = beta.linear, beta_hinge = beta.hinge)
   }
 
   # The patterns of the rows `rows` of by.id, with their events and time
@@ -909,6 +933,8 @@
       beta = b$beta,
       linear = linear,
       beta_linear = b$beta_linear,
+      hinges = hinges,
+      beta_hinge = b$beta_hinge,
       lambda = 0,
       lambda_cv = NA_real_,
       cv = data.table(lambda = 0, cv_loss = mean(losses)),
@@ -1079,6 +1105,8 @@
     beta = beta,
     linear = linear,
     beta_linear = b$beta_linear,
+    hinges = hinges,
+    beta_hinge = b$beta_hinge,
     lambda = lambda,
     lambda_cv = lambda[pick],
     cv = cv,
@@ -1102,6 +1130,12 @@
   lp <- rep(fit$intercept, n)
   for (v in names(fit$beta_linear)) {
     lp <- lp + fit$beta_linear[[v]] * as.numeric(newdata[[v]])
+  }
+  for (j in seq_along(fit$beta_hinge)) {
+    if (fit$beta_hinge[j] != 0) {
+      lp <- lp + fit$beta_hinge[j] *
+        pmax(as.numeric(newdata[[fit$hinges$var[j]]]) - fit$hinges$knot[j], 0)
+    }
   }
   if (length(fit$beta) == 0) {
     return(lp)
@@ -1172,12 +1206,14 @@
     code <- fit_types[[name]][["delta"]]
     vars <- .hal_variables(fit_types[[name]][["model"]], name, T.names)
     bad.linear <- intersect(
-      unlist(c(settings$linear, lapply(hal_control$library, `[[`, "linear"))),
+      unlist(c(settings$linear, settings$first_order,
+               lapply(hal_control$library, `[[`, "linear"),
+               lapply(hal_control$library, `[[`, "first_order"))),
       c(count.names, T.names)
     )
     if (length(bad.linear) > 0) {
       stop(
-        "hal_control$linear can only name baseline covariates, not the counts or ",
+        "hal_control$linear and first_order can only name baseline covariates, not the counts or ",
         "event times ", paste(bad.linear, collapse = ", "), " (model of ", name, ").",
         call. = FALSE
       )
@@ -1288,6 +1324,10 @@ print.hal_fit <- function(x, ...) {
     " non-zero) on ", x$n_patterns, " patterns, ", x$n_events, " events\n",
     sep = ""
   )
+  if (length(x$beta_hinge) > 0) {
+    cat("  first-order splines: ", sum(x$beta_hinge != 0), " of ", length(x$beta_hinge),
+        " non-zero\n", sep = "")
+  }
   if (length(x$beta_linear) > 0) {
     cat("  linear terms: ", paste0(names(x$beta_linear), " ", signif(x$beta_linear, 3),
                                    collapse = ", "), "\n", sep = "")
