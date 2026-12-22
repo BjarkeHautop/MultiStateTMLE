@@ -681,37 +681,6 @@ test_that("linear and penalty are checked", {
   )
 })
 
-test_that("the unpenalized time steps are passed to glmnet as interval indicators, with the same fit", {
-  skip_if_not_installed("glmnet")
-  set.seed(3)
-  n <- 400
-  t <- runif(n, 0, 3)
-  x <- rnorm(n)
-  knots <- c(0.5, 1, 1.5, 2, 2.5)
-  X <- Matrix::Matrix(cbind(sapply(knots, function(k) 1 * (t >= k)), 1 * (x >= 0), 1 * (x >= 1)),
-                      sparse = TRUE)
-  RT <- runif(n, 0.5, 1)
-  D <- rpois(n, RT * exp(-1 + 0.3 * (t >= 1) + 0.5 * (x >= 0)))
-  pf <- c(rep(0, 5), 1, 1)
-  lambda <- 10^seq(-1, -4, length.out = 10)
-  settings <- list(standardize = TRUE, maxit = 1e6, .tcols = 1:5)
-  with.reparam <- .hal_glmnet(X, D, RT, pf, lambda, settings)
-  without <- .hal_glmnet(X, D, RT, pf, lambda, c(settings, list(.reparam_time = FALSE)))
-  # The same up to glmnet's convergence tolerance (its default thresh,
-  # 1e-7 on the change in deviance, leaves coefficients about 1e-4 apart).
-  expect_equal(
-    as.matrix(stats::coef(with.reparam$fit)),
-    as.matrix(stats::coef(without$fit)),
-    tolerance = 1e-3
-  )
-  # Predictions with the original columns agree too.
-  expect_equal(
-    as.matrix(stats::predict(with.reparam$fit, newx = X, newoffset = rep(0, n))),
-    as.matrix(stats::predict(without$fit, newx = X, newoffset = rep(0, n))),
-    tolerance = 1e-3
-  )
-})
-
 test_that("relax_states frees the selected state terms and chooses lambda again", {
   skip_if_not_installed("glmnet")
   fit <- fit_initial(

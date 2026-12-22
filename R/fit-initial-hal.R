@@ -620,22 +620,6 @@
 # a small penalty on the unpenalized terms. Returns list(fit, fallback),
 # fallback 0 if none was needed, NULL fit if all failed.
 .hal_glmnet <- function(X, D, RT, penalty, lambda, settings) {
-  # The unpenalized time steps I(t >= k_1), I(t >= k_2), ... are nested and
-  # strongly correlated, which can make coordinate descent need very many
-  # iterations. glmnet gets the interval indicators I(k_j <= t < k_j+1)
-  # instead (the same space, X %*% M), and the coefficients are mapped back
-  # (beta = M %*% gamma). For unpenalized columns this is exactly the same
-  # fit; settings$.tcols are their indices, ordered by knot.
-  tcols <- settings$.tcols
-  M <- NULL
-  if (length(tcols) > 1 && !isFALSE(settings$.reparam_time) && all(penalty[tcols] == 0)) {
-    M <- Matrix::Diagonal(ncol(X))
-    M <- methods::as(M, "CsparseMatrix")
-    for (j in seq_len(length(tcols) - 1)) {
-      M[tcols[j + 1], tcols[j]] <- -1
-    }
-    X <- X %*% M
-  }
   try.fit <- function(pf, maxit) {
     fit <- tryCatch(
       suppressWarnings(glmnet::glmnet(
@@ -650,15 +634,7 @@
       )),
       error = function(e) NULL
     )
-    if (is.null(fit) || all(!is.finite(fit$lambda))) {
-      return(NULL)
-    }
-    if (!is.null(M)) {
-      b <- M %*% fit$beta
-      dimnames(b) <- dimnames(fit$beta)
-      fit$beta <- methods::as(b, "CsparseMatrix")
-    }
-    fit
+    if (is.null(fit) || all(!is.finite(fit$lambda))) NULL else fit
   }
   # With many unpenalized columns (the nested time steps and the main terms
   # in npenalize_vars), coordinate descent can need far more iterations at
@@ -909,10 +885,6 @@
     return(structure(out, class = "hal_fit"))
   }
 
-  # The unpenalized time steps, ordered by knot, for .hal_glmnet().
-  tmain <- which(is.na(columns$var2) & columns$var1 == "time")
-  settings$.tcols <- tmain[order(columns$k1[tmain])]
-
   all <- collapse(seq_len(nrow(by.id)))
   lambda <- settings$lambda
   if (!is.null(lambda)) {
@@ -997,7 +969,7 @@
       second <- .hal_fit_one(
         d,
         vars,
-        utils::modifyList(settings, list(.free = free, .tcols = NULL)),
+        utils::modifyList(settings, list(.free = free)),
         A0.name,
         folds,
         name,
