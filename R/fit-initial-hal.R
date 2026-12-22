@@ -573,9 +573,11 @@
     return(utils::combn(vars, 2, simplify = FALSE))
   }
   if (identical(two_way, "time")) {
-    return(lapply(setdiff(vars, "time"), function(v) c("time", v))[
-      "time" %in% vars
-    ])
+    # (not list()[TRUE], which is list(NULL) when time is the only variable)
+    if (!"time" %in% vars) {
+      return(list())
+    }
+    return(lapply(setdiff(vars, "time"), function(v) c("time", v)))
   }
   checkmate::assert_list(two_way, types = "character")
   ok <- vapply(
