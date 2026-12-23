@@ -14,6 +14,8 @@
 #' @param exposure The exposure: [risk()] or [years_lost()] of the single
 #'   process whose intensity is scaled.
 #' @param alpha Non-negative numeric vector. The scalings to evaluate.
+#' @param process Optional name of the process scaled by `alpha`, for an
+#'   exposure made by [combine()] without its own `process`.
 #' @param fixed Optional [scale_intensity()] of other processes, applied with
 #'   known factors at every alpha, such as `scale_intensity(stop_treatment = 0)`
 #'   for the curve under sustained treatment. It must not include the
@@ -88,22 +90,27 @@ intervention_curve <- function(
   a = NULL,
   control = list(),
   verbose = FALSE,
-  fixed = NULL
+  fixed = NULL,
+  process = NULL
 ) {
   .assert_initial_fit(initial_fit)
-  .assert_target(target, initial_fit)
-  .assert_target(exposure, initial_fit, "exposure")
-  if (length(exposure$processes) != 1) {
-    stop("`exposure` must be of a single process.")
-  }
+  target <- .resolve_parameter(target, initial_fit)
+  .assert_parameter(target, initial_fit)
+  exposure <- .resolve_parameter(exposure, initial_fit)
+  .assert_parameter(exposure, initial_fit, "exposure")
+  checkmate::assert_string(process, null.ok = TRUE)
+  # The process scaled by alpha: the exposure's own for risk(), years_lost()
+  # and rate(); for combine() its `process` or `process` here.
+  z_name <- .scaled_process(exposure, process)
+  combined.exposure <- .is_combined_kind(exposure)
   if (!is.null(fixed)) {
     if (!inherits(fixed, "tmle_intervention") || fixed$type != "scale_intensity") {
       stop("`fixed` must be given by scale_intensity().")
     }
-    if (exposure$processes %in% names(fixed$alpha)) {
+    if (z_name %in% names(fixed$alpha)) {
       stop(
         "`fixed` must not scale the exposure process ",
-        exposure$processes,
+        z_name,
         ", which the curve scales by alpha."
       )
     }
@@ -122,7 +129,6 @@ intervention_curve <- function(
   checkmate::assert_flag(verbose)
 
   n <- initial_fit$n
-  z_name <- exposure$processes
   alpha_grid <- alpha
 
   # control$derivative: "finite_difference" (two more fits at alpha +- h
@@ -132,9 +138,8 @@ intervention_curve <- function(
   use.fd <- control$derivative %in% c("finite_difference", "both")
   use.an <- control$derivative %in% c("analytic", "both")
   fit_at <- function(alpha, parameter, derivative = NULL) {
-    .tmle_fixed(
+    .fit_parameter(
       initial_fit,
-      parameter$processes[1],
       parameter,
       .scale_with_fixed(z_name, alpha, fixed),
       a,
@@ -165,18 +170,23 @@ intervention_curve <- function(
 
       alpha.eic <- (1 / est.deriv.exposure) * (0 - .eic(exposure.est))
     } else {
-      exposure.est <- list(
-        estimate = data.table(estimate = 0, se = 0),
-        eic = list(0)
-      )
+      # At alpha = 0 the exposure is known for risk() and years_lost() (0);
+      # a combined one is estimated.
+      exposure.est <- if (combined.exposure) {
+        fit_at(alpha = 0, parameter = exposure)
+      } else {
+        list(
+          estimate = data.table(estimate = 0, se = 0),
+          eic = list(0)
+        )
+      }
       alpha.eic <- 0
       est.deriv.exposure <- Inf
       d.exposure <- list(value = Inf, analytic = Inf)
     }
 
-    out.target <- lapply(target$processes, function(process) {
-      parameter <- target
-      parameter$processes <- process
+    parameters <- .target_parameters(target)
+    out.target <- lapply(parameters, function(parameter) {
       target.est <- fit_at(alpha = alpha, parameter = parameter,
                            derivative = if (use.an && alpha > 0) z_name)
 
@@ -197,7 +207,7 @@ intervention_curve <- function(
         eic = eic
       )
     })
-    names(out.target) <- target$processes
+    names(out.target) <- names(parameters)
 
     per_target <- function(f) vapply(out.target, f, numeric(1))
 
@@ -208,7 +218,7 @@ intervention_curve <- function(
         exposure_se = exposure.est$estimate$se[1]
       ),
       .wald_table(
-        target$processes,
+        names(parameters),
         per_target(function(x) .point_estimate(x$target.est)),
         per_target(function(x) sqrt(mean(x$eic^2) / n))
       )
@@ -217,7 +227,7 @@ intervention_curve <- function(
 
     checks <- data.table(
       alpha = alpha,
-      target = target$processes,
+      target = names(parameters),
       derivative_exposure = est.deriv.exposure,
       derivative_target = per_target(function(x) x$est.deriv.target)
     )
@@ -236,8 +246,7 @@ intervention_curve <- function(
     list(estimate = estimate, checks = checks, eic = eic)
   })
 
-  structure(
-    list(
+  out <- list(
       estimate = rbindlist(lapply(alpha.out, function(x) x$estimate)),
       target = target,
       exposure = exposure,
@@ -247,7 +256,11 @@ intervention_curve <- function(
         lapply(alpha.out, function(x) x$eic),
         paste0("alpha = ", alpha_grid)
       )
-    ),
-    class = "intervention_curve"
-  )
+    )
+  # The scaled process, kept only for a combined exposure (otherwise it is
+  # the exposure's own, as before).
+  if (combined.exposure) {
+    out$process <- z_name
+  }
+  structure(out, class = "intervention_curve")
 }

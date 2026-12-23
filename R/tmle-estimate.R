@@ -281,7 +281,8 @@ tmle_estimate <- function(
   times = NULL
 ) {
   .assert_initial_fit(initial_fit)
-  .assert_target(target, initial_fit)
+  target <- .resolve_parameter(target, initial_fit)
+  .assert_parameter(target, initial_fit)
   .assert_intervention(intervention, initial_fit)
   if (length(a) == 2) {
     # both arms together, in the baseline setting (see below)
@@ -317,18 +318,25 @@ tmle_estimate <- function(
     ))
   }
 
-  fits <- lapply(target$processes, function(process) {
-    .tmle_fixed(
-      initial_fit,
-      process,
-      target,
-      intervention,
-      a,
-      control,
-      verbose
-    )
-  })
-  out <- .combine_targets(fits)
+  if (.is_combined_kind(target)) {
+    # combine(), rate() or baseline_mean(): one fit of the whole target.
+    fits <- lapply(.target_parameters(target), function(parameter) {
+      .fit_parameter(initial_fit, parameter, intervention, a, control, verbose)
+    })
+  } else {
+    fits <- lapply(target$processes, function(process) {
+      .tmle_fixed(
+        initial_fit,
+        process,
+        target,
+        intervention,
+        a,
+        control,
+        verbose
+      )
+    })
+  }
+  out <- .combine_targets(unname(fits))
   out$target <- target
   out$intervention <- intervention
   out$a <- a
@@ -549,6 +557,14 @@ tmle_estimate <- function(
       paste0("The `when` condition ", .deparse_one_line(target$when[[2]]))
     )
     target.only <- when(states)
+  }
+  # A condition given directly on the states (rate() sets it: the jumps
+  # that enter or leave a risk set).
+  if (!is.null(target$when_states)) {
+    if (length(target$when_states) != nrow(states)) {
+      stop("Internal error: `when_states` must have one value per state.", call. = FALSE)
+    }
+    target.only <- as.logical(target$when_states)
   }
 
   for (process.name in process.names[!(process.names %in% names(at.risks))]) {
