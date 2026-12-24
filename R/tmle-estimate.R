@@ -69,6 +69,12 @@
 #'     (from the fit itself, by a second backward recursion), or `"both"`
 #'     (finite differences used, the analytic ones also reported in the
 #'     checks, to compare). Test version.
+#'   * `calibration_tolerance` (`NULL`): when [calibrate()] stops searching
+#'     for the scaling. `NULL`: once the exposure is within `n^(-1/2)/log(n)`
+#'     of `theta`, on the exposure's own scale. A positive number `k`: once
+#'     it is within `k * se / log(n)`, with `se` the standard error of the
+#'     exposure at alpha = 1, as `conv_const` for the TMLE iterations (free
+#'     of the exposure's scale, e.g. for a rate()). Test version.
 #'   * `conv_const` (`1`): positive number. The TMLE iterations stop when the
 #'     absolute mean of the efficient influence curve falls below
 #'     `conv_const * se / log(n)`.
@@ -218,6 +224,7 @@
 #'   * `alpha_eic`: the efficient influence curve of the scaling.
 #'   * `checks$calibration`: a list with `converged` (whether a scaling
 #'     attaining `theta` was found), `dist` (how far from `theta` it is),
+#'     `difference` (the exposure at the scaling minus `theta`, signed),
 #'     `c_n` (the tolerance), and the estimated derivatives with respect to
 #'     the scaling of the exposure, `derivative_exposure`, and of the
 #'     targets, `derivative_target`.

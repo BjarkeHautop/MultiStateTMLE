@@ -35,7 +35,8 @@
   max_jump = 0.5,
   band_draws = 10000,
   min_nuisance = 1e-3,
-  positivity_bound = NULL
+  positivity_bound = NULL,
+  calibration_tolerance = NULL
 )
 
 # Validate the `control` argument of tmle_estimate() and fill in its
@@ -128,6 +129,13 @@
   checkmate::assert_flag(
     control$reduced_weights,
     .var.name = "control$reduced_weights"
+  )
+  checkmate::assert_number(
+    control$calibration_tolerance,
+    lower = .Machine$double.eps,
+    finite = TRUE,
+    null.ok = TRUE,
+    .var.name = "control$calibration_tolerance"
   )
   control
 }

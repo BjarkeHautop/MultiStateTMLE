@@ -87,19 +87,28 @@
     direction <- sign(psi.2 - psi.1)
   }
 
+  # The tolerance of the search: n^(-1/2)/log(n) on the exposure's scale
+  # (default), or control$calibration_tolerance * se / log(n) with se the
+  # standard error of the exposure at alpha = 1 (free of its scale).
+  c.n <- n^(-1 / 2) / log(n)
+  if (do.solve && !is.null(control$calibration_tolerance)) {
+    exposure.se <- sqrt(mean(.eic(fit_at(alpha = 1))^2) / n)
+    c.n <- control$calibration_tolerance * exposure.se / log(n)
+  }
+
   if (do.solve) {
     est.alpha <- if (direction > 0) {
       solve_alpha(
         fun = fit_at,
         theta = theta,
-        c_n = n^(-1 / 2) / log(n),
+        c_n = c.n,
         verbose = verbose
       )
     } else {
       neg <- solve_alpha(
         fun = function(alpha) .negate_fit(fit_at(alpha = alpha)),
         theta = -theta,
-        c_n = n^(-1 / 2) / log(n),
+        c_n = c.n,
         verbose = verbose
       )
       neg$eic <- -neg$eic
@@ -214,6 +223,11 @@
   checks$calibration <- list(
     converged = est.alpha$converged,
     dist = est.alpha$dist,
+    difference = if (do.solve) {
+      est.alpha$grid$psi[match(est.alpha$alpha_hat, est.alpha$grid$alpha)] - theta
+    } else {
+      0
+    },
     c_n = est.alpha$c_n,
     derivative_exposure = est.deriv.exposure,
     derivative_target = per_target(function(x) x$est.deriv.target)

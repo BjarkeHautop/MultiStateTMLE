@@ -145,3 +145,25 @@ test_that("intervention_curve() takes rate() as the exposure", {
   expect_equal(cv$process, "illness")
   expect_output(print(cv), "intensity of illness")
 })
+
+test_that("control$calibration_tolerance: default unchanged, scaled tolerance, signed miss", {
+  fit <- fit_initial(illness_death, models = illness.death.models, tau = 1)
+  n <- length(unique(illness_death$id))
+  intervention <- calibrate(rate(illness), relative_change(0.8))
+
+  default <- tmle_estimate(fit, risk(death), intervention)
+  expect_equal(default$checks$calibration$c_n, n^(-1 / 2) / log(n))
+  expect_lte(abs(default$checks$calibration$difference), default$checks$calibration$c_n)
+  expect_equal(abs(default$checks$calibration$difference), default$checks$calibration$dist)
+
+  at.1 <- tmle_estimate(fit, rate(illness), scale_intensity(illness = 1))
+  tight <- tmle_estimate(fit, risk(death), intervention,
+                         control = list(calibration_tolerance = 0.01))
+  expect_equal(tight$checks$calibration$c_n, 0.01 * at.1$estimate$se / log(n), tolerance = 1e-6)
+  expect_true(tight$checks$calibration$converged)
+  expect_lte(abs(tight$checks$calibration$difference), tight$checks$calibration$c_n)
+
+  expect_error(tmle_estimate(fit, risk(death), intervention,
+                             control = list(calibration_tolerance = -1)),
+               "calibration_tolerance")
+})
