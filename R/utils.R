@@ -142,6 +142,7 @@
   cut_tk = 10,
   linear = NULL,
   first_order = NULL,
+  spline = NULL,
   terms = NULL,
   support = 0.01,
   reduce_states = TRUE,

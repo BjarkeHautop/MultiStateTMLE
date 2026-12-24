@@ -24,6 +24,7 @@ Imports:
     mirai (>= 2.2.0),
     nleqslv,
     parallel,
+    splines,
     stats,
     survival,
     utils

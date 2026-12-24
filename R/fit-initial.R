@@ -179,6 +179,9 @@
 #'   `k` up to this.
 #' * `cut_tk` (10): number of knots of the time of an event in
 #'   `event_time(<process>)`, quantiles of its observed times up to `tau`.
+#'   In a `library`, variants may have different `cut_tk`: the knots are
+#'   made at the largest, and a variant with a smaller one uses those nearest
+#'   the quantiles its own `cut_tk` would give.
 #' * `linear` (`NULL`): baseline covariates that enter as linear main terms
 #'   (their value times a coefficient) instead of indicators at knots, and in
 #'   no products, such as `linear = "age"`. Not for counts or event times.
@@ -188,6 +191,12 @@
 #'   values over individuals), penalized, and in no products, such as
 #'   `first_order = "age"`. A smooth effect then needs fewer basis functions
 #'   than the zero-order indicators. Not for counts or event times.
+#' * `spline` (`NULL`): baseline covariates that enter as natural cubic
+#'   splines (`splines::ns()`), as a named list of degrees of freedom such as
+#'   `spline = list(age = 3)`; penalized unless in `npenalize_vars`, and in
+#'   no products. Unpenalized (`penalty = "none"`), keep the degrees of
+#'   freedom small. Not for counts or event times. See also [glm_learner()]
+#'   and [hal_learner()] for library entries.
 #' * `reduce_states` (`TRUE`): whether the state space is reduced to what the
 #'   selected basis tells apart (a setting for all processes).
 #' * `drop` (`NULL`): processes that may be dropped from the state space
