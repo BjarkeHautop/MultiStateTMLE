@@ -102,14 +102,16 @@
         fun = fit_at,
         theta = theta,
         c_n = c.n,
-        verbose = verbose
+        verbose = verbose,
+        final_step = control$calibration_final_step
       )
     } else {
       neg <- solve_alpha(
         fun = function(alpha) .negate_fit(fit_at(alpha = alpha)),
         theta = -theta,
         c_n = c.n,
-        verbose = verbose
+        verbose = verbose,
+        final_step = control$calibration_final_step
       )
       neg$eic <- -neg$eic
       neg$grid$psi <- -neg$grid$psi
@@ -229,6 +231,7 @@
       0
     },
     c_n = est.alpha$c_n,
+    alpha_before_final_step = est.alpha$alpha_before_final_step,
     derivative_exposure = est.deriv.exposure,
     derivative_target = per_target(function(x) x$est.deriv.target)
   )

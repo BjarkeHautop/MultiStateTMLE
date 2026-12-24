@@ -36,7 +36,8 @@
   band_draws = 10000,
   min_nuisance = 1e-3,
   positivity_bound = NULL,
-  calibration_tolerance = NULL
+  calibration_tolerance = NULL,
+  calibration_final_step = FALSE
 )
 
 # Validate the `control` argument of tmle_estimate() and fill in its
@@ -136,6 +137,10 @@
     finite = TRUE,
     null.ok = TRUE,
     .var.name = "control$calibration_tolerance"
+  )
+  checkmate::assert_flag(
+    control$calibration_final_step,
+    .var.name = "control$calibration_final_step"
   )
   control
 }

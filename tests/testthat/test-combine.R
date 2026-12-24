@@ -167,3 +167,17 @@ test_that("control$calibration_tolerance: default unchanged, scaled tolerance, s
                              control = list(calibration_tolerance = -1)),
                "calibration_tolerance")
 })
+
+test_that("control$calibration_final_step: one more fit, a smaller miss, default unchanged", {
+  fit <- fit_initial(illness_death, models = illness.death.models, tau = 1)
+  intervention <- calibrate(rate(illness), relative_change(0.8))
+  default <- tmle_estimate(fit, risk(death), intervention)
+  final <- tmle_estimate(fit, risk(death), intervention,
+                         control = list(calibration_final_step = TRUE))
+  expect_null(default$checks$calibration$alpha_before_final_step)
+  expect_equal(final$checks$calibration$alpha_before_final_step,
+               default$calibration[quantity == "alpha", estimate])
+  expect_lte(abs(final$checks$calibration$difference),
+             abs(default$checks$calibration$difference))
+  expect_true(final$checks$calibration$converged)
+})

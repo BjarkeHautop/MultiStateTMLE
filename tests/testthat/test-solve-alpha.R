@@ -144,3 +144,28 @@ test_that("solve_alpha() reports no bracket found when the estimand is out of ra
     res$grid$alpha[which.min(abs(res$grid$psi - 100))]
   )
 })
+
+test_that("solve_alpha(final_step = TRUE) interpolates at theta and keeps the closer point", {
+  # A concave, increasing exposure; a wide tolerance, so the search stops
+  # early, at a miss of one sign.
+  psi <- function(alpha) 1 - exp(-alpha)
+  fun <- function(alpha) fake.estimate(psi(alpha), 0.1, rep(psi(alpha), 10))
+  theta <- psi(2.25)
+
+  plain <- solve_alpha(fun = fun, theta = theta, c_n = 0.02)
+  final <- solve_alpha(fun = fun, theta = theta, c_n = 0.02, final_step = TRUE)
+  expect_null(plain$alpha_before_final_step)
+  expect_equal(final$alpha_before_final_step, plain$alpha_hat)
+  expect_true(final$converged)
+  # One more evaluation, and at least as close to theta
+  expect_equal(nrow(final$grid), nrow(plain$grid) + 1L)
+  expect_lte(final$dist, plain$dist)
+  expect_lte(abs(final$alpha_hat - 2.25), abs(plain$alpha_hat - 2.25))
+})
+
+test_that("solve_alpha(final_step = TRUE) with a single evaluation changes nothing", {
+  fun <- function(alpha) fake.estimate(alpha, 0.1, rep(alpha, 10))
+  res <- solve_alpha(fun = fun, theta = 1, c_n = 0.01, final_step = TRUE)
+  expect_equal(res$alpha_hat, 1)
+  expect_equal(nrow(res$grid), 1L)
+})

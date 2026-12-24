@@ -28,6 +28,12 @@
 #'   evaluations.
 #' @param trace_every Positive integer. How often to print progress when
 #'   `verbose = TRUE`.
+#' @param final_step Logical. If `TRUE`, after the search one more `alpha`
+#'   is evaluated: the linear interpolation at `theta` between the nearest
+#'   evaluated points on either side of it (or the secant through the two
+#'   nearest, if all are on one side). It is kept if it is closer to
+#'   `theta`. The search stops as soon as it is within `c_n`, mostly from
+#'   one side, so without it the miss has a sign; the step costs one fit.
 #'
 #' @return A list with elements `alpha_hat` (the best `alpha` found),
 #'   `converged` (whether it is within `c_n` of `theta`), `dist` (its
@@ -46,7 +52,8 @@ solve_alpha <- function(
   alpha_min = 1e-3,
   alpha_max = 100,
   verbose = FALSE,
-  trace_every = 1L
+  trace_every = 1L,
+  final_step = FALSE
 ) {
   checkmate::assert_function(fun)
   checkmate::assert_number(theta, finite = TRUE)
@@ -62,6 +69,7 @@ solve_alpha <- function(
   }
   checkmate::assert_flag(verbose)
   checkmate::assert_count(trace_every, positive = TRUE)
+  checkmate::assert_flag(final_step)
 
   # A little extra room for expansion + bracketing
   max_evals <- 2L * max_iter + 5L
@@ -158,11 +166,17 @@ solve_alpha <- function(
   record_eval(rec0)
   progress("init", 0L, rec0$alpha, rec0$psi, cached = rec0$cached)
 
-  if (best_dist <= c_n) {
+  # The result from the evaluations so far (best point seen), after the
+  # final interpolation step if asked for.
+  result <- function() {
+    alpha_before <- alpha_hist[best_idx]
+    if (final_step) {
+      interpolate()
+    }
     ord <- order(alpha_hist[seq_len(n_eval)])
-    return(list(
+    list(
       alpha_hat = alpha_hist[best_idx],
-      converged = TRUE,
+      converged = best_dist <= c_n,
       dist = best_dist,
       c_n = c_n,
       grid = data.frame(
@@ -170,8 +184,50 @@ solve_alpha <- function(
         psi = psi_hist[seq_len(n_eval)][ord],
         se = se_hist[seq_len(n_eval)][ord]
       ),
-      eic = eic_hist[[best_idx]]
-    ))
+      eic = eic_hist[[best_idx]],
+      alpha_before_final_step = if (final_step) alpha_before
+    )
+  }
+  # One more evaluation at the linear interpolation at theta between the
+  # nearest points below and above it (the secant through the two nearest
+  # points if all are on one side); record_eval() keeps it as the best
+  # point only if it is closer to theta.
+  interpolate <- function() {
+    a <- alpha_hist[seq_len(n_eval)]
+    p <- psi_hist[seq_len(n_eval)]
+    keep <- is.finite(a) & is.finite(p) & !duplicated(a)
+    a <- a[keep]
+    p <- p[keep]
+    if (length(a) < 2) {
+      return(invisible(NULL))
+    }
+    below <- which(p < theta)
+    above <- which(p > theta)
+    if (length(below) > 0 && length(above) > 0) {
+      i <- below[which.max(p[below])]
+      j <- above[which.min(p[above])]
+    } else {
+      near <- order(abs(p - theta))[1:2]
+      i <- near[1]
+      j <- near[2]
+    }
+    if (p[i] == p[j]) {
+      return(invisible(NULL))
+    }
+    a_new <- a[i] + (theta - p[i]) * (a[j] - a[i]) / (p[j] - p[i])
+    if (!is.finite(a_new) || n_eval >= max_evals) {
+      return(invisible(NULL))
+    }
+    rec <- eval_psi(a_new)
+    if (!isTRUE(rec$cached)) {
+      record_eval(rec)
+    }
+    progress("final", n_eval, rec$alpha, rec$psi, cached = rec$cached)
+    invisible(NULL)
+  }
+
+  if (best_dist <= c_n) {
+    return(result())
   }
 
   # This assumes psi(alpha) increases with alpha (Lemma 1 of Rytgaard and
@@ -295,21 +351,5 @@ solve_alpha <- function(
   }
 
   # Best point seen
-  alpha_best <- alpha_hist[best_idx]
-  converged <- best_dist <= c_n
-
-  ord <- order(alpha_hist[seq_len(n_eval)])
-
-  list(
-    alpha_hat = alpha_best,
-    converged = converged,
-    dist = best_dist,
-    c_n = c_n,
-    grid = data.frame(
-      alpha = alpha_hist[seq_len(n_eval)][ord],
-      psi = psi_hist[seq_len(n_eval)][ord],
-      se = se_hist[seq_len(n_eval)][ord]
-    ),
-    eic = eic_hist[[best_idx]]
-  )
+  result()
 }
