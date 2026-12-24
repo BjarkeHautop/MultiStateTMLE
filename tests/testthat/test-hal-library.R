@@ -175,3 +175,37 @@ test_that("glm_learner() and hal_learner() build library entries", {
   expect_true(all(is.finite(fit$tmp_long$P.death)))
   expect_true(is.finite(tmle_estimate(fit, risk(death))$estimate$estimate[1]))
 })
+
+test_that("HAL censoring model: censorings at tau are end of follow-up, not events", {
+  skip_if_not_installed("glmnet")
+  tau <- 1
+  data <- as.data.frame(fixture.data(200))
+  # Administrative censoring at tau, as in a trial with fixed follow-up:
+  # events after tau dropped, and everyone still in the study censored at tau.
+  base <- data[!duplicated(data$id), c("id", "biomarker", "treatment")]
+  ev <- data[data$time < tau, c("id", "time", "event")]
+  ended <- unique(ev$id[ev$event %in% c("death", "censoring")])
+  open <- setdiff(base$id, ended)
+  ev <- rbind(ev, data.frame(id = open, time = tau, event = "censoring"))
+  at.tau <- merge(ev, base, by = "id")
+  at.tau <- at.tau[order(at.tau$id, at.tau$time), ]
+  # The same, with those censorings just after tau.
+  after.tau <- at.tau
+  after.tau$time[after.tau$event == "censoring" & after.tau$time >= tau] <- tau + 1e-6
+
+  models <- list(
+    hazard_model(illness ~ biomarker, limit = 1),
+    death ~ biomarker + illness,
+    hazard_model(censoring ~ biomarker, fit = "hal")
+  )
+  control <- list(seed = 1, cut_time = 20)
+  f.at <- fit_initial(at.tau, models = models, tau = tau, hal_control = control)
+  f.after <- fit_initial(after.tau, models = models, tau = tau, hal_control = control)
+  e.at <- tmle_estimate(f.at, risk(death), scale_intensity(illness = 1))
+  e.after <- tmle_estimate(f.after, risk(death), scale_intensity(illness = 1))
+  expect_equal(e.at$estimate$estimate, e.after$estimate$estimate, tolerance = 1e-8)
+  # The SE can differ in the 5th digit: with the censorings at tau, tau is a
+  # time of the grid, so the last interval of the influence curve is split
+  # there; with them after tau it is not.
+  expect_equal(e.at$estimate$se, e.after$estimate$se, tolerance = 1e-3)
+})

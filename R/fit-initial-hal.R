@@ -1274,7 +1274,8 @@
 # tstart). A row is at risk if it is within the individual's follow-up
 # (time <= final.time) and the at-risk condition of the process holds. Its
 # event indicator is whether the row is the individual's observed event of
-# the process. Returns a list named by process of list(fit), as
+# the process; for the censoring process (`censoring`), censorings at or
+# after `tau` are not events. Returns a list named by process of list(fit), as
 # .fit_cox_models() (without the hazard tables, see .hal_hazard_tables()).
 .fit_hal_models <- function(
   tmp.long,
@@ -1285,7 +1286,9 @@
   A0.name,
   T.names,
   count.names,
-  verbose
+  verbose,
+  censoring = NULL,
+  tau = NULL
 ) {
   if (!requireNamespace("glmnet", quietly = TRUE)) {
     stop("fit = \"hal\" requires the glmnet package.", call. = FALSE)
@@ -1328,6 +1331,13 @@
       set(d, j = v, value = .hal_numeric(d[[v]], v, name))
     }
     d[, event := time == time.obs & delta == code]
+    # A censoring at tau (or later) ends follow-up at tau and is not an
+    # event of the censoring model: the TMLE uses its survival only before
+    # tau, and a pile of administrative censorings at tau would otherwise
+    # set the time knots and give a spike the time steps cannot fit.
+    if (identical(name, censoring) && !is.null(tau)) {
+      d[event & time >= tau, event := FALSE]
+    }
     d[, rt := time - tstart]
     d[, c("time.obs", "delta") := NULL]
 

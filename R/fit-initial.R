@@ -884,7 +884,9 @@ fit_initial <- function(
       A0.name,
       T.names,
       state.processes,
-      verbose
+      verbose,
+      censoring = process.names[cens.process.id],
+      tau = tau
     )
     # The state space only needs what the selected basis tells apart: the
     # counts up to the largest selected k, and the jump time intervals of
