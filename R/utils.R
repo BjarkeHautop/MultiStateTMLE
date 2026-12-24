@@ -141,7 +141,7 @@
   max_count = 5,
   cut_tk = 10,
   linear = NULL,
-  first_order = NULL,
+  first_order = "continuous",
   spline = NULL,
   terms = NULL,
   support = 0.01,
@@ -152,7 +152,7 @@
   relax_states = FALSE,
   penalize_time = 0,
   penalize_treatment = FALSE,
-  npenalize_vars = NULL,
+  npenalize_vars = "states",
   standardize = TRUE,
   lambda = c(
     (9:1) / 10,

@@ -41,6 +41,28 @@
   out
 }
 
+# The symbolic defaults, resolved for the variables `vars` of a process
+# (with its data `d`):
+# * first_order = "continuous": the baseline covariates (not the counts,
+#   the event times or the treatment, and not in `linear` or `spline`) with
+#   more than two values enter as first-order splines;
+# * npenalize_vars = "states": the main effects of the counts of processes
+#   (the state of the history) are not penalized.
+# Any other value is used as given; NULL (or character(0)) gives none.
+.hal_resolve_defaults <- function(settings, vars, d) {
+  if (identical(settings$first_order, "continuous")) {
+    baseline <- setdiff(vars, c(settings$.count_names, settings$.T_names, settings$.A0_name,
+                                settings$linear, names(settings$spline)))
+    settings$first_order <- baseline[vapply(baseline, function(v) {
+      length(unique(d[[v]][!duplicated(d$id)])) > 2
+    }, logical(1))]
+  }
+  if (identical(settings$npenalize_vars, "states")) {
+    settings$npenalize_vars <- intersect(vars, settings$.count_names)
+  }
+  settings
+}
+
 # The entries of hal_control that are settings for one process (lists named
 # by a process), as opposed to common settings.
 .hal_process_entries <- function(hal_control) {
@@ -1364,6 +1386,7 @@
       if (!is.null(settings.v$terms[[name]])) {
         vars.v <- intersect(vars, settings.v$terms[[name]])
       }
+      settings.v <- .hal_resolve_defaults(settings.v, vars.v, d)
       .hal_fit_one(
         d,
         vars.v,

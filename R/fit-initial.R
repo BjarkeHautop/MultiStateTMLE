@@ -185,12 +185,16 @@
 #' * `linear` (`NULL`): baseline covariates that enter as linear main terms
 #'   (their value times a coefficient) instead of indicators at knots, and in
 #'   no products, such as `linear = "age"`. Not for counts or event times.
-#' * `first_order` (`NULL`): baseline covariates that enter as first-order
-#'   splines (piecewise linear, as `smoothness_orders = 1` of hal9001): the
-#'   value and `(x - k)+` at `cut_one_way` knots `k` (quantiles of the
-#'   values over individuals), penalized, and in no products, such as
-#'   `first_order = "age"`. A smooth effect then needs fewer basis functions
-#'   than the zero-order indicators. Not for counts or event times.
+#' * `first_order` (`"continuous"`): baseline covariates that enter as
+#'   first-order splines (piecewise linear, as `smoothness_orders = 1` of
+#'   hal9001): the value and `(x - k)+` at `cut_one_way` knots `k`
+#'   (quantiles of the values over individuals), penalized, and in no
+#'   products, such as `first_order = "age"`. A smooth effect then needs
+#'   fewer basis functions than the zero-order indicators. `"continuous"`
+#'   (the default): every baseline covariate with more than two values
+#'   (not the treatment, and not in `linear` or `spline`); `NULL` for none
+#'   (zero-order indicators). Not for counts or event
+#'   times.
 #' * `spline` (`NULL`): baseline covariates that enter as natural cubic
 #'   splines (`splines::ns()`), as a named list of degrees of freedom such as
 #'   `spline = list(age = 3)`; penalized unless in `npenalize_vars`, and in
@@ -235,8 +239,10 @@
 #'   penalized (0: none, an unpenalized baseline intensity; 1: all).
 #' * `penalize_treatment` (`FALSE`): whether the main effect of the
 #'   baseline treatment of `treatment_model` is penalized.
-#' * `npenalize_vars` (`NULL`): variables whose main effects are not
-#'   penalized.
+#' * `npenalize_vars` (`"states"`): variables whose main effects are not
+#'   penalized. `"states"` (the default): the counts of the processes, i.e.
+#'   the state of the history (the event-time knots, time-by-variable
+#'   products and covariate knots stay penalized); `NULL` for none.
 #' * `standardize` (`TRUE`): passed to [glmnet::glmnet()].
 #' * `lambda`: the decreasing sequence of penalties, `NULL` for the path of
 #'   glmnet, or a single value to skip the cross-validation.

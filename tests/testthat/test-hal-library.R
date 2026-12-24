@@ -209,3 +209,29 @@ test_that("HAL censoring model: censorings at tau are end of follow-up, not even
   # there; with them after tau it is not.
   expect_equal(e.at$estimate$se, e.after$estimate$se, tolerance = 1e-3)
 })
+
+test_that("the default HAL: continuous baseline covariates first-order, state main effects unpenalized", {
+  d <- data.table::data.table(
+    id = rep(1:4, each = 2),
+    age = rep(c(40, 55, 61, 70), each = 2),
+    sex = rep(c(0, 1, 0, 1), each = 2),
+    illness = c(0, 1, 0, 0, 0, 1, 0, 0),
+    T.illness = c(0, 2, 0, 0, 0, 1, 0, 0),
+    A0 = rep(c(0, 1, 1, 0), each = 2)
+  )
+  settings <- c(MultiStateTMLE:::.hal_control_defaults,
+                list(.count_names = "illness", .T_names = "T.illness", .A0_name = "A0"))
+  vars <- c("age", "sex", "illness", "T.illness", "A0")
+  out <- MultiStateTMLE:::.hal_resolve_defaults(settings, vars, d)
+  expect_equal(out$first_order, "age")
+  expect_equal(out$npenalize_vars, "illness")
+
+  # Given values are used as given; NULL (or character(0)) gives none
+  own <- utils::modifyList(settings, list(first_order = NULL, npenalize_vars = "sex"))
+  out <- MultiStateTMLE:::.hal_resolve_defaults(own, vars, d)
+  expect_null(out$first_order)
+  expect_equal(out$npenalize_vars, "sex")
+  # A covariate in linear or spline is not also first-order
+  out <- MultiStateTMLE:::.hal_resolve_defaults(utils::modifyList(settings, list(linear = "age")), vars, d)
+  expect_length(out$first_order, 0)
+})
