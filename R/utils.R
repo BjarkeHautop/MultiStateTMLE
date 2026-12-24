@@ -37,7 +37,7 @@
   min_nuisance = 1e-3,
   positivity_bound = NULL,
   calibration_tolerance = NULL,
-  calibration_final_step = FALSE
+  calibration_final_step = TRUE
 )
 
 # Validate the `control` argument of tmle_estimate() and fill in its

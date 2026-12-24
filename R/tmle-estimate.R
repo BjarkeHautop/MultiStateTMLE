@@ -75,12 +75,13 @@
 #'     it is within `k * se / log(n)`, with `se` the standard error of the
 #'     exposure at alpha = 1, as `conv_const` for the TMLE iterations (free
 #'     of the exposure's scale, e.g. for a rate()). Test version.
-#'   * `calibration_final_step` (`FALSE`): if `TRUE`, [calibrate()] ends its
-#'     search with one more fit, at the linear interpolation at `theta`
-#'     between the nearest evaluated scalings on either side, kept if it is
-#'     closer to `theta`. The search stops as soon as it is within the
-#'     tolerance, mostly from one side, so the scaling it returns otherwise
-#'     misses `theta` with a sign. Test version.
+#'   * `calibration_final_step` (`TRUE`): [calibrate()] ends its search with
+#'     one more fit, at the linear interpolation at `theta` between the
+#'     nearest evaluated scalings on either side, kept if it is closer to
+#'     `theta`. The search stops as soon as it is within the tolerance,
+#'     mostly from one side, so without this step the scaling misses `theta`
+#'     with a sign (a bias of the scaling of 0.1-0.25 of its SD in
+#'     simulations). `FALSE` gives the search without it.
 #'   * `conv_const` (`1`): positive number. The TMLE iterations stop when the
 #'     absolute mean of the efficient influence curve falls below
 #'     `conv_const * se / log(n)`.
