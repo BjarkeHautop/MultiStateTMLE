@@ -505,6 +505,13 @@
       sort(unique(user[[v]]))
     } else if (v %in% settings$.count_names) {
       seq_len(min(settings$max_count, max(c(0, d[[v]]))))
+    } else if (v %in% settings$.T_names) {
+      # An event time enters as the index of its interval between the
+      # event-time knots (.hal_wrap_event_times()): every index is a knot
+      # (thinned to cut_tk below). Not the quantiles of its values at risk,
+      # which are mostly 0 (before the event), so that with more than
+      # cut_one_way + 1 values the knots collapsed to one or two.
+      seq_len(max(c(0, d[[v]])))
     } else {
       x <- d[[v]]
       if (length(unique(x)) <= settings$cut_one_way + 1) {

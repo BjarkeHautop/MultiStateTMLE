@@ -235,3 +235,19 @@ test_that("the default HAL: continuous baseline covariates first-order, state ma
   out <- MultiStateTMLE:::.hal_resolve_defaults(utils::modifyList(settings, list(linear = "age")), vars, d)
   expect_length(out$first_order, 0)
 })
+
+test_that("cut_tk above cut_one_way + 1: every interval of an event time is a knot", {
+  skip_if_not_installed("glmnet")
+  # Before, an event time with more than cut_one_way + 1 = 16 values got the
+  # quantiles of its values at risk (mostly 0), so 1 or 2 knots.
+  data <- fixture.data(400)
+  fit <- fit_initial(
+    data,
+    models = library.hal.models(death ~ illness + event_time(illness)),
+    tau = 1,
+    hal_control = list(seed = 1, v_folds = 3, cut_tk = 20, reduce_states = FALSE)
+  )
+  m <- max(fit$tmp_long$T.illness)
+  skip_if(m <= 16, "too few distinct illness times for 17 or more knots")
+  expect_equal(fit$hal_fits$death$knots$T.illness, seq_len(m))
+})
