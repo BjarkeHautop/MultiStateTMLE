@@ -14,6 +14,7 @@
   block_size = 10,
   target_by_state = NULL,
   fallback_by_state = TRUE,
+  lazy_by_state = FALSE,
   conv_const = 1,
   max_iter = 10,
   min_iter = 0,
@@ -57,6 +58,10 @@
   checkmate::assert_flag(
     control$fallback_by_state,
     .var.name = "control$fallback_by_state"
+  )
+  checkmate::assert_flag(
+    control$lazy_by_state,
+    .var.name = "control$lazy_by_state"
   )
   checkmate::assert_number(
     control$conv_const,
