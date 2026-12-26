@@ -535,6 +535,7 @@
       }
     }
   }
+  .hal_check_knots(knots, vars, d, settings, name)
   knots <- knots[lengths(knots) > 0]
 
   main <- data.table(
@@ -583,6 +584,41 @@
     data.table(var1 = pair[1], k1 = grid$k1, var2 = pair[2], k2 = grid$k2)
   }))
   list(knots = knots, columns = rbind(main, two))
+}
+
+# A check of the knot placement of .hal_basis() where it is determined by
+# the settings alone: an event time (jump time variable T.<process>) has
+# every index of its intervals as a knot, up to cut_tk, and a count of a
+# process every count up to max_count. Fewer means a bug in the knot code
+# (as once with more than cut_one_way + 1 event-time intervals, which gave
+# 1 or 2 knots instead of cut_tk): a warning, so that it is seen in use and
+# not only in the tests. Covariates and time get quantiles, which ties can
+# legitimately make fewer; they are checked in the tests.
+.hal_check_knots <- function(knots, vars, d, settings, name) {
+  user <- settings$knots
+  zero.order <- setdiff(vars, c(settings$linear, settings$first_order, names(settings$spline)))
+  for (v in intersect(zero.order, c(settings$.T_names, settings$.count_names))) {
+    if (!is.null(user[[v]]) || !v %in% names(d)) {
+      next
+    }
+    m <- max(c(0, d[[v]]), na.rm = TRUE)
+    expected <- if (v %in% settings$.T_names) {
+      if (is.null(settings$cut_tk)) m else min(settings$cut_tk, m)
+    } else {
+      min(settings$max_count, m)
+    }
+    got <- length(knots[[v]])
+    if (got < expected) {
+      warning(
+        "HAL model of ", name, ": ", v, " has ", got, " knot", if (got != 1) "s",
+        " where its settings and data give ", expected,
+        " (", if (v %in% settings$.T_names) "cut_tk" else "max_count",
+        " and the largest value at risk). This is a bug in the knot placement; please report it.",
+        call. = FALSE
+      )
+    }
+  }
+  invisible(NULL)
 }
 
 # The pairs of variables of the two-way products: `two_way` is NULL, "all"
