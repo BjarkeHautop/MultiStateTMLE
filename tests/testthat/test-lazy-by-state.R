@@ -97,8 +97,9 @@ lazy.calls <- function(expr) {
   ns <- asNamespace("MultiStateTMLE")
   counter <- new.env()
   counter$n <- 0L
+  bump <- function() counter$n <- counter$n + 1L
   trace(".q_clever_columns", where = ns, print = FALSE,
-        tracer = bquote(if (length(lazy_steps) > 0) .(counter)$n <- .(counter)$n + 1L))
+        tracer = bquote(if (length(lazy_steps) > 0) .(bump)()))
   on.exit(untrace(".q_clever_columns", where = ns))
   force(expr)
   counter$n
