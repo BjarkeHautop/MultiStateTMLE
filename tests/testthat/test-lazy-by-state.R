@@ -11,8 +11,10 @@ lazy.models.hal <- list(
 # The TMLE by state with and without lazy_by_state agree to rounding.
 expect_lazy_same <- function(fit, target, intervention = NULL, control = list(), a = NULL,
                              tol = 1e-9) {
+  # (lazy_by_state is the default: the comparison is with the matrices, FALSE)
   ctl <- utils::modifyList(list(target_by_state = TRUE, fallback_by_state = FALSE), control)
-  e0 <- tmle_estimate(fit, target, intervention, a = a, control = ctl)
+  e0 <- tmle_estimate(fit, target, intervention, a = a,
+                      control = utils::modifyList(ctl, list(lazy_by_state = FALSE)))
   e1 <- tmle_estimate(fit, target, intervention, a = a,
                       control = utils::modifyList(ctl, list(lazy_by_state = TRUE)))
   expect_equal(e1$estimate$estimate, e0$estimate$estimate, tolerance = tol)
@@ -105,15 +107,15 @@ lazy.calls <- function(expr) {
   counter$n
 }
 
-test_that("lazy_by_state: the lazy path is taken (and only with the flag)", {
+test_that("lazy_by_state: the lazy path is taken (and only with the flag; lazy is the default)", {
   fit <- fit_initial(illness_death, models = illness.death.models, tau = 1)
-  ctl <- list(target_by_state = TRUE, fallback_by_state = FALSE, min_iter = 2)
+  ctl <- list(target_by_state = TRUE, fallback_by_state = FALSE, min_iter = 2, lazy_by_state = FALSE)
   expect_gt(lazy.calls(tmle_estimate(fit, risk(death), scale_intensity(illness = 0.5),
-                                     control = c(ctl, list(lazy_by_state = TRUE)))), 0)
+                                     control = utils::modifyList(ctl, list(lazy_by_state = TRUE)))), 0)
   expect_equal(lazy.calls(tmle_estimate(fit, risk(death), scale_intensity(illness = 0.5),
                                         control = ctl)), 0)
   expect_gt(lazy.calls(tmle_estimate(fit, years_lost(death), scale_intensity(illness = 0.5),
-                                     control = c(ctl, list(lazy_by_state = TRUE)))), 0)
+                                     control = utils::modifyList(ctl, list(lazy_by_state = TRUE)))), 0)
   expect_equal(lazy.calls(tmle_estimate(fit, years_lost(death), scale_intensity(illness = 0.5),
                                         control = ctl)), 0)
 })

@@ -33,16 +33,17 @@
 #'     `1 / block_size`.
 #'   * `target_by_state` (`NULL`): if `TRUE`, use state-specific clever
 #'     covariates in the targeting step (hazards times exp(eps * clever),
-#'     whose score is monotone in eps). `NULL` gives `TRUE` when the
-#'     initial fit has HAL hazards and `FALSE` otherwise (and `FALSE` with
-#'     `derivative = "analytic"` or `"both"`).
-#'   * `lazy_by_state` (`FALSE`): with `target_by_state`, apply each
-#'     targeting step to the hazards where the recursion reads them,
-#'     instead of making the state-specific clever covariates and new
-#'     hazard matrices for every state and row. The same estimates, with
-#'     memory of about one rows x states matrix per targeting step instead
-#'     of two per process (for years lost, the clever covariates summed
-#'     over the blocks of time). Test version.
+#'     whose score is monotone in eps) from the start. `NULL` (as `FALSE`):
+#'     the default step, and the state-specific one only as its fallback
+#'     (`fallback_by_state`), for Cox and HAL fits alike.
+#'   * `lazy_by_state` (`TRUE`): when targeting by state (`target_by_state`
+#'     or the fallback), apply each targeting step to the hazards where the
+#'     recursion reads them, instead of making the state-specific clever
+#'     covariates and new hazard matrices for every state and row. The same
+#'     estimates, with memory of about one rows x states matrix per
+#'     targeting step instead of two per process (for years lost, the clever
+#'     covariates summed over the blocks of time). `FALSE` makes the
+#'     matrices.
 #'   * `fallback_by_state` (`TRUE`): if the default targeting step fails
 #'     (an error, no convergence in `max_iter` steps, or a degenerate jump:
 #'     the standard error grows more than 3-fold over the targeting, or the

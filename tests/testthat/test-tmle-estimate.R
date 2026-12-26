@@ -464,16 +464,38 @@ test_that("the fallback rescues a step that errors", {
   expect_equal(calls, 2)
 })
 
-test_that("target_by_state defaults to TRUE for HAL fits only", {
+test_that("the default step, with the fallback by state (lazy), for Cox and HAL fits", {
   ctl <- .tmle_control(list())
   expect_null(ctl$target_by_state)
+  expect_true(ctl$fallback_by_state)
+  expect_true(ctl$lazy_by_state)
   cox <- list(hal_fits = list())
   hal <- list(hal_fits = list(death = structure(list(), class = "hal_fit")))
   expect_false(.resolve_target_by_state(ctl, cox)$target_by_state)
-  expect_true(.resolve_target_by_state(ctl, hal)$target_by_state)
-  # the analytic derivative does not support it
+  expect_false(.resolve_target_by_state(ctl, hal)$target_by_state)
   an <- .tmle_control(list(derivative = "analytic"))
   expect_false(.resolve_target_by_state(an, hal)$target_by_state)
   # given explicitly, it is kept
+  expect_true(.resolve_target_by_state(.tmle_control(list(target_by_state = TRUE)), hal)$target_by_state)
   expect_false(.resolve_target_by_state(.tmle_control(list(target_by_state = FALSE)), hal)$target_by_state)
+})
+
+test_that("a HAL fit by default: the same as the default step with fallback; by state on request", {
+  skip_if_not_installed("glmnet")
+  fit <- fit_initial(illness_death, models = list(
+    hazard_model(illness ~ biomarker, limit = 1, fit = "hal"),
+    hazard_model(death ~ biomarker + illness, fit = "hal"),
+    censoring ~ biomarker
+  ), tau = 1, hal_control = list(seed = 1, v_folds = 3))
+  iv <- scale_intensity(illness = 0.5)
+  e.default <- tmle_estimate(fit, risk(death), iv)
+  e.step <- tmle_estimate(fit, risk(death), iv, control = list(target_by_state = FALSE, fallback_by_state = TRUE))
+  expect_equal(e.default$estimate, e.step$estimate)
+  # by state on request, lazily by default: the same as with the matrices
+  e.lazy <- tmle_estimate(fit, risk(death), iv, control = list(target_by_state = TRUE))
+  e.mat <- tmle_estimate(fit, risk(death), iv, control = list(target_by_state = TRUE, lazy_by_state = FALSE))
+  expect_equal(e.lazy$estimate$estimate, e.mat$estimate$estimate, tolerance = 1e-9)
+  expect_equal(e.lazy$estimate$se, e.mat$estimate$se, tolerance = 1e-9)
+  # the default step and by state solve the same equation: close estimates
+  expect_lt(abs(e.default$estimate$estimate - e.lazy$estimate$estimate), 0.5 * e.lazy$estimate$se)
 })
