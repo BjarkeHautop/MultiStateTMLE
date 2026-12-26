@@ -41,7 +41,8 @@
 #'     instead of making the state-specific clever covariates and new
 #'     hazard matrices for every state and row. The same estimates, with
 #'     memory of about one rows x states matrix per targeting step instead
-#'     of two per process. Not for years lost. Test version.
+#'     of two per process (for years lost, the clever covariates summed
+#'     over the blocks of time). Test version.
 #'   * `fallback_by_state` (`TRUE`): if the default targeting step fails
 #'     (an error, no convergence in `max_iter` steps, or a degenerate jump:
 #'     the standard error grows more than 3-fold over the targeting, or the
@@ -452,10 +453,8 @@ tmle_estimate <- function(
   block_size <- control$block_size
   target_by_state <- isTRUE(control$target_by_state)
   # The targeting steps by state applied where the hazards are read, without
-  # new matrices (not for years lost, whose clever covariates sum over
-  # blocks of time).
-  lazy <- target_by_state && isTRUE(control$lazy_by_state) &&
-    !identical(target$estimand, "years_lost")
+  # new matrices (for years lost from the sum over the blocks of time).
+  lazy <- target_by_state && isTRUE(control$lazy_by_state)
   steps <- list()
   conv_const <- control$conv_const
   max_iter <- control$max_iter
@@ -936,7 +935,12 @@ tmle_estimate <- function(
           hazards = lapply(hazards, function(h) h[rows, , drop = FALSE]),
           # the steps for these rows only, with their next rows among them
           lazy_steps = lapply(steps, function(st) {
-            if (is.null(st$Q)) {
+            if (is.null(st$Q) && is.null(st$A)) {
+              return(st)
+            }
+            if (!is.null(st$A)) {
+              st$A <- st$A[rows, , drop = FALSE]
+              st$W <- st$W[rows]
               return(st)
             }
             st$Q <- st$Q[rows, , drop = FALSE]
@@ -949,10 +953,13 @@ tmle_estimate <- function(
       rm(chunks)
     }
     rm(inputs)
-    if (lazy) {
+    if (lazy && years_lost) {
+      A.full <- do.call(rbind, lapply(q.cols, `[[`, "A_mat"))
+      W.full <- unlist(lapply(q.cols, `[[`, "W"), use.names = FALSE)
+    } else if (lazy) {
       Q.full <- do.call(rbind, lapply(q.cols, `[[`, "Q_mat"))
     }
-    for (name in setdiff(names(q.cols[[1]]), c("by_state", "Q_mat"))) {
+    for (name in setdiff(names(q.cols[[1]]), c("by_state", "Q_mat", "A_mat", "W"))) {
       set(
         tmp.long,
         j = name,
@@ -1068,9 +1075,15 @@ tmle_estimate <- function(
     }
 
     if (lazy && length(new.ops) > 0) {
-      steps[[length(steps) + 1]] <- list(Q = Q.full, nxt = nxt.global, ops = new.ops)
+      steps[[length(steps) + 1]] <- if (years_lost) {
+        list(A = A.full, W = W.full, ops = new.ops)
+      } else {
+        list(Q = Q.full, nxt = nxt.global, ops = new.ops)
+      }
     }
-    if (lazy) {
+    if (lazy && years_lost) {
+      rm(A.full, W.full)
+    } else if (lazy) {
       rm(Q.full)
     }
 

@@ -86,10 +86,71 @@ test_that("lazy_by_state: same when the cap (1 - exp(-x)) is needed", {
   expect_lazy_same(fit, risk(death), scale_intensity(illness = found), control = list(min_iter = 2))
 })
 
-test_that("lazy_by_state: same in a calibration, and years lost unchanged (not lazy)", {
+test_that("lazy_by_state: same in a calibration", {
   fit <- fit_initial(illness_death, models = illness.death.models, tau = 1)
   expect_lazy_same(fit, risk(death), calibrate(risk(illness), relative_change(0.8)))
+})
+
+# The number of calls of the recursion that applied lazy steps, while
+# running expr: > 0 shows the lazy path was taken, 0 that it was not.
+lazy.calls <- function(expr) {
+  ns <- asNamespace("MultiStateTMLE")
+  counter <- new.env()
+  counter$n <- 0L
+  trace(".q_clever_columns", where = ns, print = FALSE,
+        tracer = bquote(if (length(lazy_steps) > 0) .(counter)$n <- .(counter)$n + 1L))
+  on.exit(untrace(".q_clever_columns", where = ns))
+  force(expr)
+  counter$n
+}
+
+test_that("lazy_by_state: the lazy path is taken (and only with the flag)", {
+  fit <- fit_initial(illness_death, models = illness.death.models, tau = 1)
+  ctl <- list(target_by_state = TRUE, fallback_by_state = FALSE, min_iter = 2)
+  expect_gt(lazy.calls(tmle_estimate(fit, risk(death), scale_intensity(illness = 0.5),
+                                     control = c(ctl, list(lazy_by_state = TRUE)))), 0)
+  expect_equal(lazy.calls(tmle_estimate(fit, risk(death), scale_intensity(illness = 0.5),
+                                        control = ctl)), 0)
+  expect_gt(lazy.calls(tmle_estimate(fit, years_lost(death), scale_intensity(illness = 0.5),
+                                     control = c(ctl, list(lazy_by_state = TRUE)))), 0)
+  expect_equal(lazy.calls(tmle_estimate(fit, years_lost(death), scale_intensity(illness = 0.5),
+                                        control = ctl)), 0)
+})
+
+test_that("lazy_by_state: same for years lost (Cox fit; interventions, block sizes, targets)", {
+  fit <- fit_initial(illness_death, models = illness.death.models, tau = 1)
   expect_lazy_same(fit, years_lost(death), scale_intensity(illness = 0.5))
+  expect_lazy_same(fit, years_lost(death), scale_intensity(illness = 2), control = list(min_iter = 2))
+  expect_lazy_same(fit, years_lost(death), scale_intensity(illness = 0))
+  expect_lazy_same(fit, years_lost(death), NULL)
+  expect_lazy_same(fit, years_lost(illness), scale_intensity(illness = 0.5))
+  expect_lazy_same(fit, years_lost(death), scale_intensity(illness = ~ 0.5 + 0.5 * time))
+  # blocks of 1 row (every row its own block), 3 rows and one block per id
+  for (b in c(1, 3, 1e6)) {
+    expect_lazy_same(fit, years_lost(death), scale_intensity(illness = 0.5),
+                     control = list(block_size = b, min_iter = 2))
+  }
+  # a calibration with years lost as the target
+  expect_lazy_same(fit, years_lost(death), calibrate(risk(illness), relative_change(0.8)))
+})
+
+test_that("lazy_by_state: same for years lost with a HAL fit, several steps, row blocks and event-time states", {
+  skip_if_not_installed("glmnet")
+  fit <- fit_initial(illness_death, models = lazy.models.hal, tau = 1,
+                     hal_control = list(seed = 1, v_folds = 3))
+  r <- expect_lazy_same(fit, years_lost(death), scale_intensity(illness = 0.5),
+                        control = list(min_iter = 3))
+  expect_gte(unname(r$lazy$checks$iter), 4)
+  expect_lazy_same(fit, years_lost(death), scale_intensity(illness = 2),
+                   control = list(min_iter = 2, chunk_rows = 60))
+  models <- list(
+    hazard_model(illness ~ biomarker, limit = 1, fit = "hal"),
+    hazard_model(death ~ biomarker + illness + event_time(illness), fit = "hal"),
+    censoring ~ biomarker
+  )
+  fit2 <- fit_initial(fixture.data(200), models = models, tau = 1,
+                      hal_control = list(seed = 1, v_folds = 3, cut_tk = 3))
+  expect_lazy_same(fit2, years_lost(death), scale_intensity(illness = 0.5), control = list(min_iter = 2))
 })
 
 test_that("lazy_by_state is a flag", {

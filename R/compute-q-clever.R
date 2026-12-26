@@ -62,8 +62,14 @@
 # covariate of that step (Q after a jump of the process, or after the event,
 # minus Q, at the next row), and then 1 - exp(-x) is taken in the states
 # (columns) `cap`. The same numbers as the matrices tmle_estimate() made
-# before, without them. With `return_Q`, the list also has `Q_mat`, Q in
-# each state at each row of dt. With `column_max_of`, process names, only
+# before, without them. A step of years lost has `A` and `W` in place of
+# `Q` and `nxt`: its clever covariate sums those of the blocks of time with
+# weights that depend on the row only (.years_lost_columns()), so it is
+# A[row, after the jump] - A[row, state] with A[row, ] the weighted sum of
+# the blocks' Q at the next row, and W[row] the sum of the weights, which
+# multiplies the constant parts (the event of a terminal process, the 1 of
+# a recurrent one). With `return_Q`, the list also has `Q_mat`, Q in
+# each state at each row of dt (for years lost: `A_mat` and `W`). With `column_max_of`, process names, only
 # the largest hazard of each of them in each state (at the rows of dt, with
 # the steps, without hazard_scale) is returned, as list(col_max).
 #
@@ -271,8 +277,14 @@
     # every state at once.
     lazy_clever <- function(step, name, rows) {
       idx <- if (identity_rows) rows else hazard_rows[rows]
-      Qn <- step$Q[step$nxt[idx], , drop = FALSE]
       n <- length(rows)
+      if (is.null(step$A)) {
+        Qn <- step$Q[step$nxt[idx], , drop = FALSE]
+        Wn <- 1
+      } else {
+        Qn <- step$A[idx, , drop = FALSE]
+        Wn <- step$W[idx]
+      }
       j <- match(name, state_processes)
       if (!is.na(j)) {
         if (timed[j]) {
@@ -283,14 +295,14 @@
         }
         if (is_recurrent_state_processes[j] != 0) {
           counts <- if (is_target_only_in_state) target_only else rep(1, S)
-          c1 <- c1 + rep(counts, each = n) * is_recurrent_state_processes[j]
+          c1 <- c1 + Wn * rep(counts, each = n) * is_recurrent_state_processes[j]
         }
       } else {
         v <- target_observed_by_state
         if (target_terminal && identical(name, target_name)) {
           v <- if (is_target_only_in_state) target_only else rep(1, S)
         }
-        c1 <- matrix(rep(as.numeric(v), each = n), nrow = n)
+        c1 <- Wn * matrix(rep(as.numeric(v), each = n), nrow = n)
       }
       c1 - Qn
     }
@@ -480,7 +492,7 @@
   all_rows <- seq_len(N)
   rec <- q_recursion(all_rows, id_len)
   out <- list(Q = rec$Q_mat[cbind(all_rows, s_vec)])
-  if (return_Q) {
+  if (return_Q && !get_years_lost) {
     out$Q_mat <- rec$Q_mat
   }
 
@@ -535,7 +547,8 @@
         id_len = id_len,
         block_size = years_lost_block_size,
         tau = years_lost_tau,
-        clever_by_state = clever_by_state
+        clever_by_state = clever_by_state,
+        return_A = return_Q
       )
     )
   }
@@ -566,7 +579,8 @@
   id_len,
   block_size,
   tau,
-  clever_by_state
+  clever_by_state,
+  return_A = FALSE
 ) {
   N <- nrow(dt)
   n_ids <- length(id_len)
@@ -615,6 +629,14 @@
   if (clever_by_state) {
     clever_list <- lapply(seq_len(S), function(s) clever)
   }
+  # With return_A (lazy targeting steps): the weighted sum over the blocks
+  # of Q in each state at the next row, and the sum of the weights, from
+  # which the clever covariate in every state follows (see lazy_steps in
+  # .q_clever_columns()).
+  if (return_A) {
+    A_mat <- matrix(0, nrow = N, ncol = S)
+    W_sum <- numeric(N)
+  }
 
   for (b in seq_len(max(n_blocks))) {
     ids_b <- which(n_blocks >= b)
@@ -636,6 +658,10 @@
 
     cl <- clever_fun(rec, rows, s_vec[rows])
     clever[rows, ] <- clever[rows, ] + weight * (cl$clever1 - cl$clever0)
+    if (return_A) {
+      A_mat[rows, ] <- A_mat[rows, ] + weight * rec$Q_mat[rec$nxt, , drop = FALSE]
+      W_sum[rows] <- W_sum[rows] + weight
+    }
     if (clever_by_state) {
       for (s in seq_len(S)) {
         cl <- clever_fun(rec, rows, rep(s, length(rows)))
@@ -653,6 +679,10 @@
     out$by_state <- lapply(stats::setNames(nm = all_names), function(nm) {
       matrix(vapply(clever_list, function(cl) cl[, nm], numeric(N)), nrow = N)
     })
+  }
+  if (return_A) {
+    out$A_mat <- A_mat
+    out$W <- W_sum
   }
   out
 }
