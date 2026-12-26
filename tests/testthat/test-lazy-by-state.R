@@ -62,7 +62,8 @@ test_that("lazy_by_state: same with event-time states (jumps that depend on time
 
 test_that("lazy_by_state: same when the cap (1 - exp(-x)) is needed", {
   fit <- fit_initial(illness_death, models = illness.death.models, tau = 1)
-  ctl <- list(target_by_state = TRUE, fallback_by_state = FALSE, min_iter = 2)
+  # (with the matrices, lazy_by_state = FALSE, which gives the cap's message)
+  ctl <- list(target_by_state = TRUE, fallback_by_state = FALSE, min_iter = 2, lazy_by_state = FALSE)
   # The first factor at which the TMLE by state runs and the cap is used
   # (its message "Transforming the hazard of ..."); a too large factor makes
   # the targeting step itself fail, with or without lazy_by_state.
