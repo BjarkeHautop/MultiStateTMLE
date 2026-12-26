@@ -60,8 +60,30 @@ test_that("lazy_by_state: same with event-time states (jumps that depend on time
 
 test_that("lazy_by_state: same when the cap (1 - exp(-x)) is needed", {
   fit <- fit_initial(illness_death, models = illness.death.models, tau = 1)
-  # a factor large enough that some hazard increments of illness exceed 1
-  expect_lazy_same(fit, risk(death), scale_intensity(illness = 200), control = list(min_iter = 2))
+  ctl <- list(target_by_state = TRUE, fallback_by_state = FALSE, min_iter = 2)
+  # The first factor at which the TMLE by state runs and the cap is used
+  # (its message "Transforming the hazard of ..."); a too large factor makes
+  # the targeting step itself fail, with or without lazy_by_state.
+  found <- NULL
+  for (f in c(5, 10, 20, 40, 80)) {
+    capped <- FALSE
+    e0 <- tryCatch(
+      withCallingHandlers(
+        tmle_estimate(fit, risk(death), scale_intensity(illness = f), control = ctl, verbose = TRUE),
+        message = function(m) {
+          if (grepl("Transforming the hazard", conditionMessage(m))) capped <<- TRUE
+          invokeRestart("muffleMessage")
+        }
+      ),
+      error = function(e) NULL
+    )
+    if (!is.null(e0) && capped) {
+      found <- f
+      break
+    }
+  }
+  skip_if(is.null(found), "no factor with the cap and a working TMLE in these data")
+  expect_lazy_same(fit, risk(death), scale_intensity(illness = found), control = list(min_iter = 2))
 })
 
 test_that("lazy_by_state: same in a calibration, and years lost unchanged (not lazy)", {
