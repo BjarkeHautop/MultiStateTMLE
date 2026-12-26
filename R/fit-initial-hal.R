@@ -1458,6 +1458,9 @@ print.hal_fit <- function(x, ...) {
     " non-zero) on ", x$n_patterns, " patterns, ", x$n_events, " events\n",
     sep = ""
   )
+  if (length(x$knots) > 0) {
+    cat("  knots: ", paste0(names(x$knots), " ", lengths(x$knots), collapse = ", "), "\n", sep = "")
+  }
   if (length(x$beta_hinge) > 0) {
     cat("  first-order splines: ", sum(x$beta_hinge != 0), " of ", length(x$beta_hinge),
         " non-zero\n", sep = "")

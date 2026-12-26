@@ -251,3 +251,38 @@ test_that("cut_tk above cut_one_way + 1: every interval of an event time is a kn
   skip_if(m <= 16, "too few distinct illness times for 17 or more knots")
   expect_equal(fit$hal_fits$death$knots$T.illness, seq_len(m))
 })
+
+test_that("the number of event-time knots in the basis follows cut_tk on both sides of cut_one_way + 1", {
+  skip_if_not_installed("glmnet")
+  data <- fixture.data(400)
+  for (k in c(5, 16, 17, 25)) {
+    fit <- fit_initial(
+      data,
+      models = library.hal.models(death ~ illness + event_time(illness)),
+      tau = 1,
+      hal_control = list(seed = 1, v_folds = 3, cut_tk = k, reduce_states = FALSE)
+    )
+    m <- max(fit$tmp_long$T.illness)
+    # the event-time intervals: at most cut_tk knots (fewer with few distinct times)
+    expect_lte(m, k)
+    expect_equal(fit$hal_fits$death$knots$T.illness, seq_len(m), info = paste("cut_tk", k))
+    s <- hal_basis_summary(fit)
+    expect_equal(s[process == "death" & variable == "T.illness", knots], m, info = paste("cut_tk", k))
+    expect_gte(s[process == "death" & variable == "T.illness", main], 1)
+  }
+})
+
+test_that("hal_basis_summary(): one row per HAL process and variable, empty without HAL", {
+  skip_if_not_installed("glmnet")
+  data <- fixture.data(200)
+  fit <- fit_initial(data, models = library.hal.models(), tau = 1,
+                     hal_control = list(seed = 1, v_folds = 3))
+  s <- hal_basis_summary(fit)
+  expect_true(all(c("process", "variable", "knots", "main", "main_nonzero",
+                    "products", "products_nonzero") %in% names(s)))
+  expect_true("death" %in% s$process)
+  expect_true(all(s$main_nonzero <= s$main) && all(s$products_nonzero <= s$products))
+  expect_output(print(fit$hal_fits$death), "knots:")
+  cox <- fit_initial(illness_death, models = illness.death.models, tau = 1)
+  expect_equal(nrow(hal_basis_summary(cox)), 0)
+})
