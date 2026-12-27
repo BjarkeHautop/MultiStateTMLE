@@ -338,7 +338,7 @@ test_that("a HAL basis without selected counts or jump times shrinks the states"
     simulate.recurrent(150, seed = 1),
     models = recurrent.hal.models(),
     tau = 1,
-    hal_control = list(lambda = 10)
+    hal_control = list(lambda = 10, first_order = NULL, npenalize_vars = NULL)
   )
   expect_true(all(fit$hal_fits$death$beta[
     !grepl("^time", names(fit$hal_fits$death$beta))
@@ -354,7 +354,7 @@ test_that("a HAL basis without selected counts or jump times shrinks the states"
       censoring ~ biomarker
     ),
     tau = 1,
-    hal_control = list(lambda = 10)
+    hal_control = list(lambda = 10, first_order = NULL, npenalize_vars = NULL)
   )
   expect_equal(unique(fit$state_space$states$T.illness), 0)
   expect_true(is.finite(tmle_estimate(fit, risk(death))$estimate$estimate[1]))
@@ -369,7 +369,7 @@ test_that("drop lets HAL remove an irrelevant process, with a guard rail", {
       data,
       models = recurrent.hal.models(),
       tau = 1,
-      hal_control = list(lambda = 10, drop = drop)
+      hal_control = list(lambda = 10, drop = drop, first_order = NULL, npenalize_vars = NULL)
     )
   })
   # By default the has-happened state is kept; with drop it goes.
@@ -391,7 +391,7 @@ test_that("drop lets HAL remove an irrelevant process, with a guard rail", {
       data,
       models = recurrent.hal.models(),
       tau = 1,
-      hal_control = list(lambda = 10, drop = "nonsense")
+      hal_control = list(lambda = 10, drop = "nonsense", first_order = NULL, npenalize_vars = NULL)
     ),
     "not processes"
   )

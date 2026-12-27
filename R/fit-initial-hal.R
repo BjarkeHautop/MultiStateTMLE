@@ -41,6 +41,28 @@
   out
 }
 
+# The symbolic defaults, resolved for the variables `vars` of a process
+# (with its data `d`):
+# * first_order = "continuous": the baseline covariates (not the counts,
+#   the event times or the treatment, and not in `linear` or `spline`) with
+#   more than two values enter as first-order splines;
+# * npenalize_vars = "states": the main effects of the counts of processes
+#   (the state of the history) are not penalized.
+# Any other value is used as given; NULL (or character(0)) gives none.
+.hal_resolve_defaults <- function(settings, vars, d) {
+  if (identical(settings$first_order, "continuous")) {
+    baseline <- setdiff(vars, c(settings$.count_names, settings$.T_names, settings$.A0_name,
+                                settings$linear, names(settings$spline)))
+    settings$first_order <- baseline[vapply(baseline, function(v) {
+      length(unique(d[[v]][!duplicated(d$id)])) > 2
+    }, logical(1))]
+  }
+  if (identical(settings$npenalize_vars, "states")) {
+    settings$npenalize_vars <- intersect(vars, settings$.count_names)
+  }
+  settings
+}
+
 # The entries of hal_control that are settings for one process (lists named
 # by a process), as opposed to common settings.
 .hal_process_entries <- function(hal_control) {
@@ -269,6 +291,10 @@
       next
     }
     settings <- .hal_settings(hal_control, name)
+    # The event-time knots are made at the largest cut_tk of the process's
+    # settings and its library variants; a variant with a smaller cut_tk
+    # uses an evenly spread subset of them (.hal_basis()).
+    cut.tk <- .hal_max_cut_tk(settings, hal_control$library)
     env <- environment(model$formula)
     wrap <- function(expr) {
       if (!is.call(expr)) {
@@ -293,7 +319,7 @@
       d <- d[order(d$id, d$time), ]
       nth <- stats::ave(d$time, d$id, FUN = seq_along)
       times <- d$time[nth %in% jump$k & d$time <= tau & d$time > 0]
-      knots <- .hal_knots_of(times, settings$cut_tk)
+      knots <- .hal_knots_of(times, cut.tk)
       wrapped[[length(wrapped) + 1]] <<- list(
         processes = jump$processes,
         k = jump$k,
@@ -474,11 +500,18 @@
   # Variables in `linear` enter as linear main terms only, and those in
   # `first_order` as first-order splines (no zero-order knots, no products),
   # see .hal_fit_one().
-  for (v in setdiff(vars, c(settings$linear, settings$first_order))) {
+  for (v in setdiff(vars, c(settings$linear, settings$first_order, names(settings$spline)))) {
     knots[[v]] <- if (!is.null(user[[v]])) {
       sort(unique(user[[v]]))
     } else if (v %in% settings$.count_names) {
       seq_len(min(settings$max_count, max(c(0, d[[v]]))))
+    } else if (v %in% settings$.T_names) {
+      # An event time enters as the index of its interval between the
+      # event-time knots (.hal_wrap_event_times()): every index is a knot
+      # (thinned to cut_tk below). Not the quantiles of its values at risk,
+      # which are mostly 0 (before the event), so that with more than
+      # cut_one_way + 1 values the knots collapsed to one or two.
+      seq_len(max(c(0, d[[v]])))
     } else {
       x <- d[[v]]
       if (length(unique(x)) <= settings$cut_one_way + 1) {
@@ -492,6 +525,17 @@
       }
     }
   }
+  # Event times (jump time variables) with more knots than this variant's
+  # cut_tk: an evenly spread subset of them (the knots are made at the
+  # largest cut_tk of the library, .hal_wrap_event_times()).
+  if (!is.null(settings$cut_tk)) {
+    for (v in intersect(names(knots), settings$.T_names)) {
+      if (is.null(user[[v]]) && length(knots[[v]]) > settings$cut_tk) {
+        knots[[v]] <- knots[[v]][.hal_quantile_positions(length(knots[[v]]), settings$cut_tk)]
+      }
+    }
+  }
+  .hal_check_knots(knots, vars, d, settings, name)
   knots <- knots[lengths(knots) > 0]
 
   main <- data.table(
@@ -540,6 +584,41 @@
     data.table(var1 = pair[1], k1 = grid$k1, var2 = pair[2], k2 = grid$k2)
   }))
   list(knots = knots, columns = rbind(main, two))
+}
+
+# A check of the knot placement of .hal_basis() where it is determined by
+# the settings alone: an event time (jump time variable T.<process>) has
+# every index of its intervals as a knot, up to cut_tk, and a count of a
+# process every count up to max_count. Fewer means a bug in the knot code
+# (as once with more than cut_one_way + 1 event-time intervals, which gave
+# 1 or 2 knots instead of cut_tk): a warning, so that it is seen in use and
+# not only in the tests. Covariates and time get quantiles, which ties can
+# legitimately make fewer; they are checked in the tests.
+.hal_check_knots <- function(knots, vars, d, settings, name) {
+  user <- settings$knots
+  zero.order <- setdiff(vars, c(settings$linear, settings$first_order, names(settings$spline)))
+  for (v in intersect(zero.order, c(settings$.T_names, settings$.count_names))) {
+    if (!is.null(user[[v]]) || !v %in% names(d)) {
+      next
+    }
+    m <- max(c(0, d[[v]]), na.rm = TRUE)
+    expected <- if (v %in% settings$.T_names) {
+      if (is.null(settings$cut_tk)) m else min(settings$cut_tk, m)
+    } else {
+      min(settings$max_count, m)
+    }
+    got <- length(knots[[v]])
+    if (got < expected) {
+      warning(
+        "HAL model of ", name, ": ", v, " has ", got, " knot", if (got != 1) "s",
+        " where its settings and data give ", expected,
+        " (", if (v %in% settings$.T_names) "cut_tk" else "max_count",
+        " and the largest value at risk). This is a bug in the knot placement; please report it.",
+        call. = FALSE
+      )
+    }
+  }
+  invisible(NULL)
 }
 
 # The pairs of variables of the two-way products: `two_way` is NULL, "all"
@@ -804,14 +883,19 @@
   if (nrow(hinges) == 0) {
     hinges <- data.table(var = character(), knot = numeric())
   }
+  # Natural cubic splines (spline = list(<variable> = <df>)): the basis of
+  # splines::ns() with df degrees of freedom, its knots at quantiles of the
+  # variable over individuals; penalized unless in npenalize_vars.
+  splines <- .hal_spline_specs(d, intersect(names(settings$spline), vars), settings$spline, first.row)
 
   # Collapse to (individual, pattern) and to patterns.
-  pat.vars <- c(names(knots), linear)
+  value.vars <- union(linear, names(splines))
+  pat.vars <- c(names(knots), value.vars)
   iv <- data.table(id = d$id, D = as.numeric(d$event), RT = d$rt)
   if (length(knots) > 0) {
     iv[, (names(knots)) := .hal_intervals(knots, d)]
   }
-  for (v in linear) {
+  for (v in value.vars) {
     set(iv, j = v, value = as.numeric(d[[v]]))
   }
   by.id <- iv[, list(D = sum(D), RT = sum(RT)), by = c("id", pat.vars)]
@@ -871,6 +955,12 @@
     X <- cbind(X, Matrix::Matrix(matrix(H, nrow = nrow(patterns)), sparse = TRUE))
     penalty <- c(penalty, rep(1, nrow(hinges)))
   }
+  # The natural cubic splines after them.
+  n.spline <- vapply(splines, function(sp) length(sp$knots) + 1L, integer(1))
+  for (v in names(splines)) {
+    X <- cbind(X, Matrix::Matrix(.hal_spline_basis(splines[[v]], patterns[[v]]), sparse = TRUE))
+    penalty <- c(penalty, rep(if (v %in% settings$npenalize_vars) 0 else 1, n.spline[[v]]))
+  }
   # The coefficients of the basis functions and of the linear terms, from
   # those of the columns of X.
   split.beta <- function(b) {
@@ -878,7 +968,14 @@
     names(beta) <- .hal_column_names(columns, knots)
     beta.linear <- stats::setNames(b[n.basis + seq_along(linear)], linear)
     beta.hinge <- b[n.basis + length(linear) + seq_len(nrow(hinges))]
-    list(beta = beta, beta_linear = beta.linear, beta_hinge = beta.hinge)
+    start <- n.basis + length(linear) + nrow(hinges)
+    beta.spline <- list()
+    for (v in names(splines)) {
+      beta.spline[[v]] <- unname(b[start + seq_len(n.spline[[v]])])
+      start <- start + n.spline[[v]]
+    }
+    list(beta = beta, beta_linear = beta.linear, beta_hinge = beta.hinge,
+         beta_spline = beta.spline)
   }
 
   # The patterns of the rows `rows` of by.id, with their events and time
@@ -937,6 +1034,8 @@
       beta_linear = b$beta_linear,
       hinges = hinges,
       beta_hinge = b$beta_hinge,
+      splines = splines,
+      beta_spline = b$beta_spline,
       lambda = 0,
       lambda_cv = NA_real_,
       cv = data.table(lambda = 0, cv_loss = mean(losses)),
@@ -1109,6 +1208,8 @@
     beta_linear = b$beta_linear,
     hinges = hinges,
     beta_hinge = b$beta_hinge,
+    splines = splines,
+    beta_spline = b$beta_spline,
     lambda = lambda,
     lambda_cv = lambda[pick],
     cv = cv,
@@ -1124,6 +1225,56 @@
   structure(out, class = "hal_fit")
 }
 
+# The natural cubic splines of `vars` (spline = list(<variable> = <df>)):
+# for each, the interior knots (df - 1 quantiles of its values over
+# individuals) and the boundary knots (its range), as splines::ns(x, df).
+.hal_spline_specs <- function(d, vars, spline, first.row) {
+  out <- list()
+  for (v in vars) {
+    df <- spline[[v]]
+    if (!checkmate::test_count(df, positive = TRUE)) {
+      stop("hal_control$spline must give a whole number of degrees of freedom (>= 1) ",
+           "for each variable; ", v, " has ", format(df), ".", call. = FALSE)
+    }
+    x <- as.numeric(d[[v]][first.row])
+    b <- splines::ns(x, df = df)
+    out[[v]] <- list(
+      knots = as.numeric(attr(b, "knots")),
+      boundary = as.numeric(attr(b, "Boundary.knots"))
+    )
+  }
+  out
+}
+
+# The natural cubic spline basis of `spec` at `x` (linear beyond the
+# boundary knots).
+.hal_spline_basis <- function(spec, x) {
+  unclass(splines::ns(as.numeric(x), knots = spec$knots, Boundary.knots = spec$boundary))[
+    , , drop = FALSE]
+}
+
+# Of m knots at quantiles j / (m + 1) (j = 1, ..., m), the positions of the
+# ones nearest the quantiles j / (n + 1), j = 1, ..., n: about the knots that
+# n quantiles would give (for event-time knots of a variant with a smaller
+# cut_tk).
+.hal_quantile_positions <- function(m, n) {
+  if (n >= m) {
+    return(seq_len(m))
+  }
+  unique(pmin(pmax(round(seq_len(n) * (m + 1) / (n + 1)), 1L), m))
+}
+
+# The largest cut_tk of a process: its settings and the library variants
+# (named presets resolved).
+.hal_max_cut_tk <- function(settings, library) {
+  tk <- settings$cut_tk
+  if (!is.null(library)) {
+    variants <- .hal_resolve_library(library)
+    tk <- max(c(tk, unlist(lapply(variants, `[[`, "cut_tk"))))
+  }
+  tk
+}
+
 # The log-intensity of a HAL fit in each row of `newdata`, from cumulative
 # sums of its coefficients over each variable's knots (and over each pair's
 # knot grid for products).
@@ -1132,6 +1283,11 @@
   lp <- rep(fit$intercept, n)
   for (v in names(fit$beta_linear)) {
     lp <- lp + fit$beta_linear[[v]] * as.numeric(newdata[[v]])
+  }
+  for (v in names(fit$beta_spline)) {
+    if (any(fit$beta_spline[[v]] != 0)) {
+      lp <- lp + as.numeric(.hal_spline_basis(fit$splines[[v]], newdata[[v]]) %*% fit$beta_spline[[v]])
+    }
   }
   for (j in seq_along(fit$beta_hinge)) {
     if (fit$beta_hinge[j] != 0) {
@@ -1183,7 +1339,8 @@
 # tstart). A row is at risk if it is within the individual's follow-up
 # (time <= final.time) and the at-risk condition of the process holds. Its
 # event indicator is whether the row is the individual's observed event of
-# the process. Returns a list named by process of list(fit), as
+# the process; for the censoring process (`censoring`), censorings at or
+# after `tau` are not events. Returns a list named by process of list(fit), as
 # .fit_cox_models() (without the hazard tables, see .hal_hazard_tables()).
 .fit_hal_models <- function(
   tmp.long,
@@ -1194,7 +1351,9 @@
   A0.name,
   T.names,
   count.names,
-  verbose
+  verbose,
+  censoring = NULL,
+  tau = NULL
 ) {
   if (!requireNamespace("glmnet", quietly = TRUE)) {
     stop("fit = \"hal\" requires the glmnet package.", call. = FALSE)
@@ -1208,14 +1367,15 @@
     code <- fit_types[[name]][["delta"]]
     vars <- .hal_variables(fit_types[[name]][["model"]], name, T.names)
     bad.linear <- intersect(
-      unlist(c(settings$linear, settings$first_order,
+      unlist(c(settings$linear, settings$first_order, names(settings$spline),
                lapply(hal_control$library, `[[`, "linear"),
-               lapply(hal_control$library, `[[`, "first_order"))),
+               lapply(hal_control$library, `[[`, "first_order"),
+               lapply(hal_control$library, function(v) names(v$spline)))),
       c(count.names, T.names)
     )
     if (length(bad.linear) > 0) {
       stop(
-        "hal_control$linear and first_order can only name baseline covariates, not the counts or ",
+        "hal_control$linear, first_order and spline can only name baseline covariates, not the counts or ",
         "event times ", paste(bad.linear, collapse = ", "), " (model of ", name, ").",
         call. = FALSE
       )
@@ -1236,6 +1396,13 @@
       set(d, j = v, value = .hal_numeric(d[[v]], v, name))
     }
     d[, event := time == time.obs & delta == code]
+    # A censoring at tau (or later) ends follow-up at tau and is not an
+    # event of the censoring model: the TMLE uses its survival only before
+    # tau, and a pile of administrative censorings at tau would otherwise
+    # set the time knots and give a spike the time steps cannot fit.
+    if (identical(name, censoring) && !is.null(tau)) {
+      d[event & time >= tau, event := FALSE]
+    }
     d[, rt := time - tstart]
     d[, c("time.obs", "delta") := NULL]
 
@@ -1262,6 +1429,7 @@
       if (!is.null(settings.v$terms[[name]])) {
         vars.v <- intersect(vars, settings.v$terms[[name]])
       }
+      settings.v <- .hal_resolve_defaults(settings.v, vars.v, d)
       .hal_fit_one(
         d,
         vars.v,
@@ -1326,9 +1494,16 @@ print.hal_fit <- function(x, ...) {
     " non-zero) on ", x$n_patterns, " patterns, ", x$n_events, " events\n",
     sep = ""
   )
+  if (length(x$knots) > 0) {
+    cat("  knots: ", paste0(names(x$knots), " ", lengths(x$knots), collapse = ", "), "\n", sep = "")
+  }
   if (length(x$beta_hinge) > 0) {
     cat("  first-order splines: ", sum(x$beta_hinge != 0), " of ", length(x$beta_hinge),
         " non-zero\n", sep = "")
+  }
+  if (length(x$beta_spline) > 0) {
+    cat("  natural cubic splines: ", paste0(names(x$beta_spline), " (df ",
+        lengths(x$beta_spline), ")", collapse = ", "), "\n", sep = "")
   }
   if (length(x$beta_linear) > 0) {
     cat("  linear terms: ", paste0(names(x$beta_linear), " ", signif(x$beta_linear, 3),

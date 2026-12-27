@@ -33,9 +33,17 @@
 #'     `1 / block_size`.
 #'   * `target_by_state` (`NULL`): if `TRUE`, use state-specific clever
 #'     covariates in the targeting step (hazards times exp(eps * clever),
-#'     whose score is monotone in eps). `NULL` gives `TRUE` when the
-#'     initial fit has HAL hazards and `FALSE` otherwise (and `FALSE` with
-#'     `derivative = "analytic"` or `"both"`).
+#'     whose score is monotone in eps) from the start. `NULL` (as `FALSE`):
+#'     the default step, and the state-specific one only as its fallback
+#'     (`fallback_by_state`), for Cox and HAL fits alike.
+#'   * `lazy_by_state` (`TRUE`): when targeting by state (`target_by_state`
+#'     or the fallback), apply each targeting step to the hazards where the
+#'     recursion reads them, instead of making the state-specific clever
+#'     covariates and new hazard matrices for every state and row. The same
+#'     estimates, with memory of about one rows x states matrix per
+#'     targeting step instead of two per process (for years lost, the clever
+#'     covariates summed over the blocks of time). `FALSE` makes the
+#'     matrices.
 #'   * `fallback_by_state` (`TRUE`): if the default targeting step fails
 #'     (an error, no convergence in `max_iter` steps, or a degenerate jump:
 #'     the standard error grows more than 3-fold over the targeting, or the
@@ -445,6 +453,10 @@ tmle_estimate <- function(
   one_step <- control$one_step
   block_size <- control$block_size
   target_by_state <- isTRUE(control$target_by_state)
+  # The targeting steps by state applied where the hazards are read, without
+  # new matrices (for years lost from the sum over the blocks of time).
+  lazy <- target_by_state && isTRUE(control$lazy_by_state)
+  steps <- list()
   conv_const <- control$conv_const
   max_iter <- control$max_iter
   min_iter <- control$min_iter
@@ -713,9 +725,38 @@ tmle_estimate <- function(
         next
       }
       if (is.null(col.max[[name]])) {
-        col.max[[name]] <<- column_max(hazards[[name]])
+        col.max[[name]] <<- if (lazy && length(steps) > 0) {
+          lazy_column_max(name)
+        } else {
+          column_max(hazards[[name]])
+        }
       }
       if (!any(col.max[[name]] * sc > 1)) {
+        next
+      }
+      if (lazy) {
+        # As below, as one more operation of the last step: the hazards
+        # times sc, and 1 - exp(-x) in the states with a value above 1.
+        cols <- which(col.max[[name]] * sc > 1)
+        if (length(steps) == 0) {
+          steps[[1]] <<- list(Q = NULL, nxt = NULL, ops = list())
+        }
+        k <- length(steps)
+        op <- steps[[k]]$ops[[name]]
+        if (is.null(op)) {
+          op <- list(scale = sc, eps = 0, cap = cols)
+        } else {
+          op$cap <- cols
+          if (sc != 1) {
+            stop("Internal error: a scale after a lazy targeting step.", call. = FALSE)
+          }
+        }
+        steps[[k]]$ops[[name]] <<- op
+        hazard.scale[[name]] <<- 1
+        modified[[name]] <<- TRUE
+        m <- col.max[[name]] * sc
+        m[cols] <- 1 - exp(-m[cols])
+        col.max[[name]] <<- m
         next
       }
       h <- hazards[[name]] * sc
@@ -820,6 +861,31 @@ tmle_estimate <- function(
     })$x
   }
 
+  # For the lazy steps: each row's next row within its individual (itself
+  # at the last), and the largest hazard of a process in each state with
+  # the steps so far (block by block, without new matrices).
+  if (lazy) {
+    ids.all <- tmp.long[["id"]]
+    n.all <- length(ids.all)
+    nxt.global <- seq_len(n.all)
+    not.last <- c(ids.all[-1L] == ids.all[-n.all], FALSE)
+    nxt.global[not.last] <- nxt.global[not.last] + 1L
+    lazy_column_max <- function(name) {
+      inputs <- tmp.long[, .q_clever_inputs(tmp.long), with = FALSE]
+      mx <- NULL
+      for (rows in .row_blocks(inputs[["id"]], max.rows)) {
+        r <- .q_clever_columns(
+          dt = if (length(rows) == nrow(inputs)) inputs else inputs[rows],
+          hazards = hazards, space = space, process_types = process.types,
+          parameter = target.name, target_only = target.only,
+          hazard_rows = rows, lazy_steps = steps, column_max_of = name
+        )
+        mx <- if (is.null(mx)) r$col_max[[name]] else pmax(mx, r$col_max[[name]])
+      }
+      mx
+    }
+  }
+
   for (iter in 1:max_iter) {
     if (verbose) {
       message("TMLE iteration ", iter)
@@ -834,8 +900,9 @@ tmle_estimate <- function(
       get_years_lost = years_lost,
       years_lost_block_size = block_size,
       years_lost_tau = initial_fit$tau,
-      clever_by_state = target_by_state,
-      hazard_scale = hazard.scale
+      clever_by_state = target_by_state && !lazy,
+      hazard_scale = hazard.scale,
+      return_Q = lazy
     )
     if (!is.null(derivative)) {
       q.args$derivative_of <- derivative
@@ -854,7 +921,7 @@ tmle_estimate <- function(
       q.cols <- lapply(.row_blocks(inputs[["id"]], max.rows), function(rows) {
         do.call(.q_clever_columns, c(
           list(dt = if (length(rows) == nrow(inputs)) inputs else inputs[rows],
-               hazards = hazards, hazard_rows = rows),
+               hazards = hazards, hazard_rows = rows, lazy_steps = steps),
           q.args
         ))
       })
@@ -866,14 +933,34 @@ tmle_estimate <- function(
         rows <- which(inputs[["id"]] %in% ids)
         list(
           dt = inputs[rows],
-          hazards = lapply(hazards, function(h) h[rows, , drop = FALSE])
+          hazards = lapply(hazards, function(h) h[rows, , drop = FALSE]),
+          # the steps for these rows only, with their next rows among them
+          lazy_steps = lapply(steps, function(st) {
+            if (is.null(st$Q) && is.null(st$A)) {
+              return(st)
+            }
+            if (!is.null(st$A)) {
+              st$A <- st$A[rows, , drop = FALSE]
+              st$W <- st$W[rows]
+              return(st)
+            }
+            st$Q <- st$Q[rows, , drop = FALSE]
+            st$nxt <- match(st$nxt[rows], rows)
+            st
+          })
         )
       })
       q.cols <- do.call(.parallel_lapply, c(list(chunks, .q_clever_chunk), q.args))
       rm(chunks)
     }
     rm(inputs)
-    for (name in setdiff(names(q.cols[[1]]), "by_state")) {
+    if (lazy && years_lost) {
+      A.full <- do.call(rbind, lapply(q.cols, `[[`, "A_mat"))
+      W.full <- unlist(lapply(q.cols, `[[`, "W"), use.names = FALSE)
+    } else if (lazy) {
+      Q.full <- do.call(rbind, lapply(q.cols, `[[`, "Q_mat"))
+    }
+    for (name in setdiff(names(q.cols[[1]]), c("by_state", "Q_mat", "A_mat", "W"))) {
       set(
         tmp.long,
         j = name,
@@ -952,6 +1039,7 @@ tmle_estimate <- function(
       }
     }
 
+    new.ops <- list()
     for (process.jj in clever.ids) {
       name.jj <- process.names[process.jj]
       eps.jj <- solve_eps(process.jj)
@@ -964,7 +1052,12 @@ tmle_estimate <- function(
           (col) := get(col) *
             exp(eps.jj * get(paste0(clever.Q.label, name.jj)))
         ]
-        if (!is.null(hazards[[name.jj]])) {
+        if (!is.null(hazards[[name.jj]]) && lazy) {
+          new.ops[[name.jj]] <- list(scale = hazard.scale[[name.jj]], eps = eps.jj, cap = integer())
+          hazard.scale[[name.jj]] <- 1
+          modified[[name.jj]] <- TRUE
+          col.max[name.jj] <- list(NULL)
+        } else if (!is.null(hazards[[name.jj]])) {
           hazards[[name.jj]] <- hazards[[name.jj]] * hazard.scale[[name.jj]] *
             exp(eps.jj * clever.by.state[[name.jj]])
           hazard.scale[[name.jj]] <- 1
@@ -980,6 +1073,19 @@ tmle_estimate <- function(
           fluct.z <- fluct.z * exp(eps.jj)
         }
       }
+    }
+
+    if (lazy && length(new.ops) > 0) {
+      steps[[length(steps) + 1]] <- if (years_lost) {
+        list(A = A.full, W = W.full, ops = new.ops)
+      } else {
+        list(Q = Q.full, nxt = nxt.global, ops = new.ops)
+      }
+    }
+    if (lazy && years_lost) {
+      rm(A.full, W.full)
+    } else if (lazy) {
+      rm(Q.full)
     }
 
     if (z.present) {
