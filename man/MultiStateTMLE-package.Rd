@@ -21,7 +21,6 @@ Useful links:
 
 Authors:
 \itemize{
-  \item Bjarke Hautop Kristensen \email{bjarke.hautop@gmail.com}
   \item Helene Charlotte Wiese Rytgaard \email{hely@sund.ku.dk}
 }
 
