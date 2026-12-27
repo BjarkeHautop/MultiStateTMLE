@@ -259,6 +259,28 @@ fit with main terms only, and products only of the knots it selects.
 \code{k} up to this.
 \item \code{cut_tk} (10): number of knots of the time of an event in
 \verb{event_time(<process>)}, quantiles of its observed times up to \code{tau}.
+In a \code{library}, variants may have different \code{cut_tk}: the knots are
+made at the largest, and a variant with a smaller one uses those nearest
+the quantiles its own \code{cut_tk} would give.
+\item \code{linear} (\code{NULL}): baseline covariates that enter as linear main terms
+(their value times a coefficient) instead of indicators at knots, and in
+no products, such as \code{linear = "age"}. Not for counts or event times.
+\item \code{first_order} (\code{"continuous"}): baseline covariates that enter as
+first-order splines (piecewise linear, as \code{smoothness_orders = 1} of
+hal9001): the value and \verb{(x - k)+} at \code{cut_one_way} knots \code{k}
+(quantiles of the values over individuals), penalized, and in no
+products, such as \code{first_order = "age"}. A smooth effect then needs
+fewer basis functions than the zero-order indicators. \code{"continuous"}
+(the default): every baseline covariate with more than two values
+(not the treatment, and not in \code{linear} or \code{spline}); \code{NULL} for none
+(zero-order indicators). Not for counts or event
+times.
+\item \code{spline} (\code{NULL}): baseline covariates that enter as natural cubic
+splines (\code{splines::ns()}), as a named list of degrees of freedom such as
+\code{spline = list(age = 3)}; penalized unless in \code{npenalize_vars}, and in
+no products. Unpenalized (\code{penalty = "none"}), keep the degrees of
+freedom small. Not for counts or event times. See also \code{\link[=glm_learner]{glm_learner()}}
+and \code{\link[=hal_learner]{hal_learner()}} for library entries.
 \item \code{reduce_states} (\code{TRUE}): whether the state space is reduced to what the
 selected basis tells apart (a setting for all processes).
 \item \code{drop} (\code{NULL}): processes that may be dropped from the state space
@@ -271,12 +293,36 @@ stops if asked. By default, whether each process has happened is kept.
 larger than this (in GB).
 \item \code{support} (0.01): basis functions that are 1, or 0, in fewer than this
 share of the rows are dropped.
+\item \code{terms} (\code{NULL}): the terms of the model a variant uses, a subset of
+those in its \code{hazard_model()} formula, written as there: a one-sided
+formula for every HAL model, such as \code{~ L0 + L}, or a list of them by
+process, such as \code{list(A = ~ L0 + L + I(event_time(L, 1) > 1))}; a
+process not in the list uses all its terms. With \code{penalty = "none"} and
+several variants in \code{library}, cross-validation then chooses between
+Poisson GLMs with different terms, and between them and HAL.
+\item \code{penalty} (\code{"lasso"}): \code{"none"} fits the basis (and the \code{linear}
+terms) by unpenalized Poisson regression (\code{\link[stats:glm]{stats::glm.fit()}}) instead
+of glmnet, without a lambda: a parametric model with a piecewise
+constant baseline intensity (the time knots), such as the correct model
+of a simulation, through the same path as HAL. Use few knots, as an
+unpenalized fit with many is unstable; a warning is given if it does
+not converge. Its cross-validated loss on the same folds lets a
+\code{library} choose between unpenalized and penalized variants.
+\item \code{relax_states} (\code{FALSE}): a second stage after the HAL fit: the main
+terms of state variables (counts and \code{event_time()} variables) that it
+selects are left unpenalized, the other basis functions penalized as
+before, and lambda is chosen again by cross-validation on the same
+folds. The selected history effects are then not shrunk, while those
+not selected stay out. \verb{hal_fits$<process>$relaxed} lists the freed
+terms.
 \item \code{penalize_time} (0): the share of the time indicators that are
 penalized (0: none, an unpenalized baseline intensity; 1: all).
 \item \code{penalize_treatment} (\code{FALSE}): whether the main effect of the
 baseline treatment of \code{treatment_model} is penalized.
-\item \code{npenalize_vars} (\code{NULL}): variables whose main effects are not
-penalized.
+\item \code{npenalize_vars} (\code{"states"}): variables whose main effects are not
+penalized. \code{"states"} (the default): the counts of the processes, i.e.
+the state of the history (the event-time knots, time-by-variable
+products and covariate knots stay penalized); \code{NULL} for none.
 \item \code{standardize} (\code{TRUE}): passed to \code{\link[glmnet:glmnet]{glmnet::glmnet()}}.
 \item \code{lambda}: the decreasing sequence of penalties, \code{NULL} for the path of
 glmnet, or a single value to skip the cross-validation.

@@ -36,7 +36,8 @@
 #'   beyond those tracked in the state space (the `tracked` column of the
 #'   fit's `processes`).
 #' @param exposure The exposure to calibrate, a [risk()] or [years_lost()]
-#'   of the single process whose intensity is scaled.
+#'   of the single process whose intensity is scaled, or a [rate()],
+#'   [combine()] or [baseline_mean()] (see [combined-targets]).
 #' @param toward The calibration rule: `level()`, `absolute_change()` or
 #'   `relative_change()`.
 #' @param reference_a Optional baseline treatment value (`0` or `1`) under
@@ -48,6 +49,9 @@
 #'   with known factors together with the calibrated scaling of the exposure
 #'   process, and also in the reference (see Details). It must not include
 #'   the exposure process.
+#' @param process Optional name of the process whose intensity is scaled,
+#'   for an exposure made by [combine()] without its own `process`. For
+#'   [risk()], [years_lost()] and [rate()] it is the exposure's process.
 #' @param theta Number between 0 and 1. The exposure to attain.
 #' @param delta Number. The change in the exposure.
 #' @param rho Non-negative number. The factor on the exposure.
@@ -149,13 +153,21 @@ scale_intensity <- function(...) {
 
 #' @rdname interventions
 #' @export
-calibrate <- function(exposure, toward, reference_a = NULL, fixed = NULL) {
-  if (!inherits(exposure, "tmle_target")) {
-    stop("`exposure` must be given by risk() or years_lost().")
+calibrate <- function(exposure, toward, reference_a = NULL, fixed = NULL,
+                      process = NULL) {
+  if (!inherits(exposure, "tmle_target") && !.is_combined_kind(exposure)) {
+    stop(
+      "`exposure` must be given by risk() or years_lost(), or by rate(), ",
+      "combine() or baseline_mean()."
+    )
   }
-  if (length(exposure$processes) != 1) {
+  checkmate::assert_string(process, null.ok = TRUE)
+  if (inherits(exposure, "tmle_target") && length(exposure$processes) != 1) {
     stop("`exposure` must be of a single process.")
   }
+  # The process whose intensity is scaled: the exposure's own for risk(),
+  # years_lost() and rate(); for combine() its `process` or this one.
+  z_name <- .scaled_process(exposure, process)
   if (!inherits(toward, "calibration_rule")) {
     stop(
       "`toward` must be given by level(), absolute_change() or ",
@@ -172,24 +184,27 @@ calibrate <- function(exposure, toward, reference_a = NULL, fixed = NULL) {
     if (!inherits(fixed, "tmle_intervention") || fixed$type != "scale_intensity") {
       stop("`fixed` must be given by scale_intensity().")
     }
-    if (exposure$processes %in% names(fixed$alpha)) {
+    if (z_name %in% names(fixed$alpha)) {
       stop(
         "`fixed` must not scale the exposure process ",
-        exposure$processes,
+        z_name,
         ", whose factor is calibrated."
       )
     }
   }
-  structure(
-    list(
-      type = "calibrate",
-      exposure = exposure,
-      toward = toward,
-      reference_a = reference_a,
-      fixed = fixed
-    ),
-    class = "tmle_intervention"
+  out <- list(
+    type = "calibrate",
+    exposure = exposure,
+    toward = toward,
+    reference_a = reference_a,
+    fixed = fixed
   )
+  # Stored only when the exposure is not risk() or years_lost(), so those
+  # interventions are as before.
+  if (!inherits(exposure, "tmle_target")) {
+    out$process <- z_name
+  }
+  structure(out, class = "tmle_intervention")
 }
 
 #' @rdname interventions
@@ -273,6 +288,8 @@ print.calibration_rule <- function(x, ...) {
   }
   processes <- if (intervention$type == "scale_intensity") {
     names(intervention$alpha)
+  } else if (!is.null(intervention$process)) {
+    c(intervention$process, names(intervention$fixed$alpha))
   } else {
     c(intervention$exposure$processes, names(intervention$fixed$alpha))
   }

@@ -11,7 +11,7 @@
 \usage{
 scale_intensity(...)
 
-calibrate(exposure, toward, reference_a = NULL, fixed = NULL)
+calibrate(exposure, toward, reference_a = NULL, fixed = NULL, process = NULL)
 
 level(theta)
 
@@ -30,7 +30,8 @@ beyond those tracked in the state space (the \code{tracked} column of the
 fit's \code{processes}).}
 
 \item{exposure}{The exposure to calibrate, a \code{\link[=risk]{risk()}} or \code{\link[=years_lost]{years_lost()}}
-of the single process whose intensity is scaled.}
+of the single process whose intensity is scaled, or a \code{\link[=rate]{rate()}},
+\code{\link[=combine]{combine()}} or \code{\link[=baseline_mean]{baseline_mean()}} (see \link{combined-targets}).}
 
 \item{toward}{The calibration rule: \code{level()}, \code{absolute_change()} or
 \code{relative_change()}.}
@@ -45,6 +46,10 @@ the risk of the exposure under treatment to that under placebo.}
 with known factors together with the calibrated scaling of the exposure
 process, and also in the reference (see Details). It must not include
 the exposure process.}
+
+\item{process}{Optional name of the process whose intensity is scaled,
+for an exposure made by \code{\link[=combine]{combine()}} without its own \code{process}. For
+\code{\link[=risk]{risk()}}, \code{\link[=years_lost]{years_lost()}} and \code{\link[=rate]{rate()}} it is the exposure's process.}
 
 \item{theta}{Number between 0 and 1. The exposure to attain.}
 

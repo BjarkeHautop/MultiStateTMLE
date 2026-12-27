@@ -184,7 +184,7 @@ print.intervention_curve <- function(x, ...) {
 over ",
     length(unique(x$estimate$alpha)),
     " scalings of the intensity of ",
-    x$exposure$processes,
+    if (!is.null(x$process)) x$process else x$exposure$processes,
     if (!is.null(x$a)) paste0(", with a = ", x$a),
     "
 

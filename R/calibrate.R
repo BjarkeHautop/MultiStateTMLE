@@ -10,8 +10,12 @@
   control,
   verbose
 ) {
-  exposure <- intervention$exposure
-  z_name <- exposure$processes
+  exposure <- .resolve_parameter(intervention$exposure, initial_fit)
+  .assert_parameter(exposure, initial_fit, "exposure")
+  # A combine(), rate() or baseline_mean() exposure: may decrease in alpha,
+  # and need not be positive. risk() and years_lost() as before.
+  combined.exposure <- .is_combined_kind(exposure)
+  z_name <- .scaled_process(exposure, intervention$process)
   rule <- intervention$toward
   reference_a <- if (is.null(intervention$reference_a)) {
     a
@@ -26,9 +30,8 @@
   # solve_alpha() needs) for its first process, under scaling alpha of the
   # exposure process together with the known factors of `fixed`, if any.
   fit_at <- function(alpha, parameter = exposure, a = a_fixed, derivative = NULL) {
-    .tmle_fixed(
+    .fit_parameter(
       initial_fit,
-      parameter$processes[1],
       parameter,
       .scale_with_fixed(z_name, alpha, fixed),
       a,
@@ -60,17 +63,60 @@
 
   theta.se <- sqrt(mean(theta.eic^2) / n)
 
-  if (theta < 0) {
+  if (!combined.exposure && theta < 0) {
     stop("Inadmissible calibration target: theta = ", theta, ".")
   }
 
-  if (theta > 0) {
-    est.alpha <- solve_alpha(
-      fun = fit_at,
-      theta = theta,
-      c_n = n^(-1 / 2) / log(n),
-      verbose = verbose
-    )
+  # Whether to solve for alpha: always for a combined exposure, otherwise
+  # unless theta is 0 (then alpha is 0).
+  do.solve <- combined.exposure || theta > 0
+
+  # A combined exposure that decreases in alpha is solved as its negative,
+  # which increases (solve_alpha() assumes an increasing exposure).
+  direction <- 1
+  if (combined.exposure) {
+    psi.1 <- .point_estimate(fit_at(alpha = 1))
+    psi.2 <- .point_estimate(fit_at(alpha = 2))
+    if (psi.2 == psi.1) {
+      stop(
+        "The exposure ", format(intervention$exposure), " does not change ",
+        "with the scaling of ", z_name, ".",
+        call. = FALSE
+      )
+    }
+    direction <- sign(psi.2 - psi.1)
+  }
+
+  # The tolerance of the search: n^(-1/2)/log(n) on the exposure's scale
+  # (default), or control$calibration_tolerance * se / log(n) with se the
+  # standard error of the exposure at alpha = 1 (free of its scale).
+  c.n <- n^(-1 / 2) / log(n)
+  if (do.solve && !is.null(control$calibration_tolerance)) {
+    exposure.se <- sqrt(mean(.eic(fit_at(alpha = 1))^2) / n)
+    c.n <- control$calibration_tolerance * exposure.se / log(n)
+  }
+
+  if (do.solve) {
+    est.alpha <- if (direction > 0) {
+      solve_alpha(
+        fun = fit_at,
+        theta = theta,
+        c_n = c.n,
+        verbose = verbose,
+        final_step = control$calibration_final_step
+      )
+    } else {
+      neg <- solve_alpha(
+        fun = function(alpha) .negate_fit(fit_at(alpha = alpha)),
+        theta = -theta,
+        c_n = c.n,
+        verbose = verbose,
+        final_step = control$calibration_final_step
+      )
+      neg$eic <- -neg$eic
+      neg$grid$psi <- -neg$grid$psi
+      neg
+    }
 
     if (!isTRUE(est.alpha$converged)) {
       stop(
@@ -118,16 +164,15 @@
 
   alpha.se <- sqrt(mean(alpha.eic^2) / n)
 
-  out.target <- lapply(target$processes, function(process) {
-    parameter <- target
-    parameter$processes <- process
+  parameters <- .target_parameters(target)
+  out.target <- lapply(parameters, function(parameter) {
     target.est <- fit_at(
       alpha = est.alpha$alpha_hat,
       parameter = parameter,
-      derivative = if (use.an && theta > 0) z_name
+      derivative = if (use.an && do.solve) z_name
     )
     deriv.analytic <- NA_real_
-    if (theta > 0) {
+    if (do.solve) {
       if (use.an) {
         deriv.analytic <- target.est$derivative[["final"]]
       }
@@ -153,13 +198,13 @@
       eic = eic
     )
   })
-  names(out.target) <- target$processes
+  names(out.target) <- names(parameters)
   fits <- lapply(out.target, function(x) x$target.est)
 
   per_target <- function(f) vapply(out.target, f, numeric(1))
 
   estimate <- .wald_table(
-    target$processes,
+    names(parameters),
     per_target(function(x) .point_estimate(x$target.est)),
     per_target(function(x) sqrt(mean(x$eic^2) / n))
   )
@@ -180,7 +225,13 @@
   checks$calibration <- list(
     converged = est.alpha$converged,
     dist = est.alpha$dist,
+    difference = if (do.solve) {
+      est.alpha$grid$psi[match(est.alpha$alpha_hat, est.alpha$grid$alpha)] - theta
+    } else {
+      0
+    },
     c_n = est.alpha$c_n,
+    alpha_before_final_step = est.alpha$alpha_before_final_step,
     derivative_exposure = est.deriv.exposure,
     derivative_target = per_target(function(x) x$est.deriv.target)
   )

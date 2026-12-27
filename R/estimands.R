@@ -136,6 +136,9 @@ years_lost <- function(..., when = NULL, only_first = FALSE) {
 #' @export
 format.tmle_target <- function(x, ...) {
   args <- x$processes
+  if (!is.null(x$when_label)) {
+    return(x$when_label)
+  }
   if (!is.null(x$when)) {
     args <- c(args, paste("when =", .deparse_one_line(x$when)))
   }

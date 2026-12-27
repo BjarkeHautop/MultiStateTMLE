@@ -41,9 +41,17 @@ the estimated risk; the computation time is roughly proportional to
 \code{1 / block_size}.
 \item \code{target_by_state} (\code{NULL}): if \code{TRUE}, use state-specific clever
 covariates in the targeting step (hazards times exp(eps * clever),
-whose score is monotone in eps). \code{NULL} gives \code{TRUE} when the
-initial fit has HAL hazards and \code{FALSE} otherwise (and \code{FALSE} with
-\code{derivative = "analytic"} or \code{"both"}).
+whose score is monotone in eps) from the start. \code{NULL} (as \code{FALSE}):
+the default step, and the state-specific one only as its fallback
+(\code{fallback_by_state}), for Cox and HAL fits alike.
+\item \code{lazy_by_state} (\code{TRUE}): when targeting by state (\code{target_by_state}
+or the fallback), apply each targeting step to the hazards where the
+recursion reads them, instead of making the state-specific clever
+covariates and new hazard matrices for every state and row. The same
+estimates, with memory of about one rows x states matrix per
+targeting step instead of two per process (for years lost, the clever
+covariates summed over the blocks of time). \code{FALSE} makes the
+matrices.
 \item \code{fallback_by_state} (\code{TRUE}): if the default targeting step fails
 (an error, no convergence in \code{max_iter} steps, or a degenerate jump:
 the standard error grows more than 3-fold over the targeting, or the
@@ -69,6 +77,19 @@ depend on it.
 (from the fit itself, by a second backward recursion), or \code{"both"}
 (finite differences used, the analytic ones also reported in the
 checks, to compare). Test version.
+\item \code{calibration_tolerance} (\code{NULL}): when \code{\link[=calibrate]{calibrate()}} stops searching
+for the scaling. \code{NULL}: once the exposure is within \code{n^(-1/2)/log(n)}
+of \code{theta}, on the exposure's own scale. A positive number \code{k}: once
+it is within \code{k * se / log(n)}, with \code{se} the standard error of the
+exposure at alpha = 1, as \code{conv_const} for the TMLE iterations (free
+of the exposure's scale, e.g. for a rate()). Test version.
+\item \code{calibration_final_step} (\code{TRUE}): \code{\link[=calibrate]{calibrate()}} ends its search with
+one more fit, at the linear interpolation at \code{theta} between the
+nearest evaluated scalings on either side, kept if it is closer to
+\code{theta}. The search stops as soon as it is within the tolerance,
+mostly from one side, so without this step the scaling misses \code{theta}
+with a sign (a bias of the scaling of 0.1-0.25 of its SD in
+simulations). \code{FALSE} gives the search without it.
 \item \code{conv_const} (\code{1}): positive number. The TMLE iterations stop when the
 absolute mean of the efficient influence curve falls below
 \code{conv_const * se / log(n)}.
@@ -203,6 +224,8 @@ intervals.
 \item \code{alpha_eic}: the efficient influence curve of the scaling.
 \item \code{checks$calibration}: a list with \code{converged} (whether a scaling
 attaining \code{theta} was found), \code{dist} (how far from \code{theta} it is),
+\code{difference} (the exposure at the scaling minus \code{theta}, signed),
+\code{alpha_before_final_step} (with \code{calibration_final_step}),
 \code{c_n} (the tolerance), and the estimated derivatives with respect to
 the scaling of the exposure, \code{derivative_exposure}, and of the
 targets, \code{derivative_target}.
