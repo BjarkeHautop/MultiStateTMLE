@@ -26,11 +26,13 @@
 #'   computed:
 #'   * `one_step` (`FALSE`): if `TRUE`, return the one-step estimator
 #'     instead of iterating the TMLE update.
-#'   * `block_size` (`10`): positive integer. For [years_lost()], the
-#'     integral is approximated by evaluating the risk once per block of
-#'     `block_size` consecutive time points. `1` gives the exact integral of
-#'     the estimated risk; the computation time is roughly proportional to
-#'     `1 / block_size`.
+#'   * `block_size` (`1`): positive integer. For [years_lost()] (and the
+#'     time at risk of [rate()]), `1` gives the exact integral of the
+#'     estimated risk, from one backward recursion (an event at time t counts
+#'     tau - t), about as fast as a [risk()]. A larger `block_size`
+#'     approximates the integral by the risk once per block of `block_size`
+#'     consecutive time points, with a recursion per block (slower on a fine
+#'     time grid; the default before was 10).
 #'   * `target_by_state` (`NULL`): if `TRUE`, use state-specific clever
 #'     covariates in the targeting step (hazards times exp(eps * clever),
 #'     whose score is monotone in eps) from the start. `NULL` (as `FALSE`):
