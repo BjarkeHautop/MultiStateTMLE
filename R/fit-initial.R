@@ -179,6 +179,15 @@
 #'   `k` up to this.
 #' * `cut_tk` (10): number of knots of the time of an event in
 #'   `event_time(<process>)`, quantiles of its observed times up to `tau`.
+#' * `linear` (`NULL`): baseline covariates that enter as linear main terms
+#'   (their value times a coefficient) instead of indicators at knots, and in
+#'   no products, such as `linear = "age"`. Not for counts or event times.
+#' * `first_order` (`NULL`): baseline covariates that enter as first-order
+#'   splines (piecewise linear, as `smoothness_orders = 1` of hal9001): the
+#'   value and `(x - k)+` at `cut_one_way` knots `k` (quantiles of the
+#'   values over individuals), penalized, and in no products, such as
+#'   `first_order = "age"`. A smooth effect then needs fewer basis functions
+#'   than the zero-order indicators. Not for counts or event times.
 #' * `reduce_states` (`TRUE`): whether the state space is reduced to what the
 #'   selected basis tells apart (a setting for all processes).
 #' * `drop` (`NULL`): processes that may be dropped from the state space
@@ -191,6 +200,28 @@
 #'   larger than this (in GB).
 #' * `support` (0.01): basis functions that are 1, or 0, in fewer than this
 #'   share of the rows are dropped.
+#' * `terms` (`NULL`): the terms of the model a variant uses, a subset of
+#'   those in its `hazard_model()` formula, written as there: a one-sided
+#'   formula for every HAL model, such as `~ L0 + L`, or a list of them by
+#'   process, such as `list(A = ~ L0 + L + I(event_time(L, 1) > 1))`; a
+#'   process not in the list uses all its terms. With `penalty = "none"` and
+#'   several variants in `library`, cross-validation then chooses between
+#'   Poisson GLMs with different terms, and between them and HAL.
+#' * `penalty` (`"lasso"`): `"none"` fits the basis (and the `linear`
+#'   terms) by unpenalized Poisson regression ([stats::glm.fit()]) instead
+#'   of glmnet, without a lambda: a parametric model with a piecewise
+#'   constant baseline intensity (the time knots), such as the correct model
+#'   of a simulation, through the same path as HAL. Use few knots, as an
+#'   unpenalized fit with many is unstable; a warning is given if it does
+#'   not converge. Its cross-validated loss on the same folds lets a
+#'   `library` choose between unpenalized and penalized variants.
+#' * `relax_states` (`FALSE`): a second stage after the HAL fit: the main
+#'   terms of state variables (counts and `event_time()` variables) that it
+#'   selects are left unpenalized, the other basis functions penalized as
+#'   before, and lambda is chosen again by cross-validation on the same
+#'   folds. The selected history effects are then not shrunk, while those
+#'   not selected stay out. `hal_fits$<process>$relaxed` lists the freed
+#'   terms.
 #' * `penalize_time` (0): the share of the time indicators that are
 #'   penalized (0: none, an unpenalized baseline intensity; 1: all).
 #' * `penalize_treatment` (`FALSE`): whether the main effect of the
@@ -453,6 +484,9 @@ fit_initial <- function(
   for (name in names(fit_models)) {
     fit_models[[name]]$formula <- event_times$formulas[[name]]
   }
+  # `terms` of HAL variants, as written in the models, as the variables they
+  # became (event_time() terms -> their jump time variables).
+  hal_control <- .hal_resolve_terms(hal_control, models, event_times$formulas)
 
   fit_types <- Map(
     .hazard_model_to_fit_type,

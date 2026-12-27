@@ -47,6 +47,76 @@
   setdiff(names(hal_control), names(.hal_control_defaults))
 }
 
+# hal_control with the `terms` of its library variants (and its common
+# `terms`) given as the variables of each process's model: `terms` is a
+# one-sided formula of terms as written in the models (`models`, the
+# hazard_model()s), or a list of them by process; the terms of the model
+# of each process become the variables in `formulas` (the same models with
+# event_time() terms replaced by their jump time variables), term by term.
+# Returns hal_control with each `terms` a list of variable names by process.
+.hal_resolve_terms <- function(hal_control, models, formulas) {
+  labels.of <- function(f) attr(stats::terms(f), "term.labels")
+  resolve <- function(given, where) {
+    if (is.null(given)) {
+      return(NULL)
+    }
+    if (inherits(given, "formula")) {
+      given <- stats::setNames(rep(list(given), length(models)), names(models))
+      strict <- FALSE
+    } else {
+      checkmate::assert_list(given, types = "formula", names = "unique", .var.name = where)
+      unknown <- setdiff(names(given), names(models))
+      if (length(unknown) > 0) {
+        stop(where, " names ", paste(unknown, collapse = ", "),
+             ", which are not processes.", call. = FALSE)
+      }
+      strict <- TRUE
+    }
+    all.given <- unique(unlist(lapply(given, labels.of)))
+    in.some <- unique(unlist(lapply(models, function(m) labels.of(m$formula))))
+    missing <- setdiff(all.given, in.some)
+    if (length(missing) > 0) {
+      stop(where, " has terms that no model has: ", paste(missing, collapse = ", "),
+           ". Write them as in the hazard_model() formulas.", call. = FALSE)
+    }
+    out <- lapply(stats::setNames(nm = names(given)), function(name) {
+      orig <- labels.of(models[[name]]$formula)
+      new <- labels.of(formulas[[name]])
+      g <- labels.of(given[[name]])
+      if (strict && length(setdiff(g, orig)) > 0) {
+        stop(where, "$", name, " has terms that the model of ", name, " does not have: ",
+             paste(setdiff(g, orig), collapse = ", "), ".", call. = FALSE)
+      }
+      new[orig %in% g]
+    })
+    out
+  }
+  if (!is.null(hal_control$terms)) {
+    hal_control$terms <- resolve(hal_control$terms, "hal_control$terms")
+  }
+  # Settings for one process: its terms as a list with that process.
+  for (name in intersect(names(hal_control), names(models))) {
+    if (is.list(hal_control[[name]]) && inherits(hal_control[[name]]$terms, "formula")) {
+      hal_control[[name]]$terms <- resolve(
+        stats::setNames(list(hal_control[[name]]$terms), name),
+        paste0("hal_control$", name, "$terms")
+      )
+    }
+  }
+  if (!is.null(hal_control$library) && is.list(hal_control$library)) {
+    for (i in seq_along(hal_control$library)) {
+      entry <- hal_control$library[[i]]
+      if (is.list(entry) && !is.null(entry$terms)) {
+        hal_control$library[[i]]$terms <- resolve(
+          entry$terms,
+          paste0("hal_control$library[[", i, "]]$terms")
+        )
+      }
+    }
+  }
+  hal_control
+}
+
 # hal_control$library with its named presets (.hal_presets) replaced by
 # their settings: the library may be a character vector of preset names or
 # a list whose entries are preset names or lists of settings. Entries are
@@ -401,7 +471,10 @@
   # each), or all values at risk if they are few. Counts of processes:
   # 1, ..., max_count (up to the largest count at risk), I(N >= k).
   first <- !duplicated(d$id)
-  for (v in vars) {
+  # Variables in `linear` enter as linear main terms only, and those in
+  # `first_order` as first-order splines (no zero-order knots, no products),
+  # see .hal_fit_one().
+  for (v in setdiff(vars, c(settings$linear, settings$first_order))) {
     knots[[v]] <- if (!is.null(user[[v]])) {
       sort(unique(user[[v]]))
     } else if (v %in% settings$.count_names) {
@@ -500,9 +573,11 @@
     return(utils::combn(vars, 2, simplify = FALSE))
   }
   if (identical(two_way, "time")) {
-    return(lapply(setdiff(vars, "time"), function(v) c("time", v))[
-      "time" %in% vars
-    ])
+    # (not list()[TRUE], which is list(NULL) when time is the only variable)
+    if (!"time" %in% vars) {
+      return(list())
+    }
+    return(lapply(setdiff(vars, "time"), function(v) c("time", v)))
   }
   checkmate::assert_list(two_way, types = "character")
   ok <- vapply(
@@ -581,6 +656,12 @@
   if (length(settings$npenalize_vars) > 0) {
     pf[main & columns$var1 %in% settings$npenalize_vars] <- 0
   }
+  # relax_states, second stage: the main terms of state variables selected
+  # by the first stage are unpenalized (settings$.free: var1, k1).
+  if (!is.null(settings$.free) && nrow(settings$.free) > 0) {
+    key <- paste(columns$var1, columns$k1)
+    pf[main & key %in% paste(settings$.free$var1, settings$.free$k1)] <- 0
+  }
   share <- settings$penalize_time
   time <- which(main & columns$var1 == "time")
   if (share < 1 && length(time) > 0) {
@@ -628,9 +709,14 @@
     )
     if (is.null(fit) || all(!is.finite(fit$lambda))) NULL else fit
   }
+  # With many unpenalized columns (the nested time steps and the main terms
+  # in npenalize_vars), coordinate descent can need far more iterations at
+  # the first lambda, where it starts from zero: more iterations come before
+  # any penalty on the unpenalized terms (fallback 2).
   attempts <- list(
     list(pf = penalty, maxit = settings$maxit),
     list(pf = penalty, maxit = 10 * settings$maxit),
+    list(pf = penalty, maxit = 100 * settings$maxit),
     list(pf = pmax(penalty, 1e-3), maxit = settings$maxit),
     list(pf = pmax(penalty, 1e-2), maxit = settings$maxit)
   )
@@ -641,6 +727,30 @@
     }
   }
   list(fit = NULL, fallback = NA_integer_)
+}
+
+# Unpenalized Poisson regression of the events D with offset log(RT) on
+# the columns of X (and an intercept), by glm.fit(): list(coef, converged),
+# with coefficients 0 for columns that are aliased (linearly dependent on
+# the others); NULL if the fit fails.
+.hal_glm <- function(X, D, RT, maxit) {
+  x <- cbind(1, as.matrix(X))
+  fit <- tryCatch(
+    suppressWarnings(stats::glm.fit(
+      x = x,
+      y = D,
+      offset = log(RT),
+      family = stats::poisson(),
+      control = stats::glm.control(maxit = min(maxit, 1000))
+    )),
+    error = function(e) NULL
+  )
+  if (is.null(fit)) {
+    return(NULL)
+  }
+  coef <- fit$coefficients
+  coef[is.na(coef)] <- 0
+  list(coef = unname(coef), converged = isTRUE(fit$converged))
 }
 
 # Poisson log-likelihood loss -sum(D * lp - exp(lp) * RT) for each column
@@ -676,11 +786,33 @@
   knots <- basis$knots
   columns <- basis$columns
 
+  # Variables that enter linearly (their values, not knot intervals, make
+  # the patterns), and first-order splines: x and (x - k)+ at knots k of
+  # the variable (quantiles of its values over individuals, as for
+  # zero-order knots), as smoothness_orders = 1 of hal9001.
+  first.order <- intersect(settings$first_order, vars)
+  linear <- union(intersect(settings$linear, vars), first.order)
+  first.row <- !duplicated(d$id)
+  hinges <- rbindlist(lapply(first.order, function(v) {
+    x <- as.numeric(d[[v]][first.row])
+    k <- .hal_knots_of(x, settings$cut_one_way)
+    # a knot at or below the smallest value gives x - k, linear in x
+    k <- k[k > min(x)]
+    if (length(k) == 0) return(NULL)
+    data.table(var = v, knot = k)
+  }))
+  if (nrow(hinges) == 0) {
+    hinges <- data.table(var = character(), knot = numeric())
+  }
+
   # Collapse to (individual, pattern) and to patterns.
-  pat.vars <- names(knots)
+  pat.vars <- c(names(knots), linear)
   iv <- data.table(id = d$id, D = as.numeric(d$event), RT = d$rt)
-  if (length(pat.vars) > 0) {
-    iv[, (pat.vars) := .hal_intervals(knots, d)]
+  if (length(knots) > 0) {
+    iv[, (names(knots)) := .hal_intervals(knots, d)]
+  }
+  for (v in linear) {
+    set(iv, j = v, value = as.numeric(d[[v]]))
   }
   by.id <- iv[, list(D = sum(D), RT = sum(RT)), by = c("id", pat.vars)]
   if (length(pat.vars) > 0) {
@@ -710,8 +842,8 @@
       call. = FALSE
     )
   }
-  X <- if (length(pat.vars) > 0) {
-    .hal_design(columns, as.list(patterns[, pat.vars, with = FALSE]))
+  X <- if (length(knots) > 0 && nrow(columns) > 0) {
+    .hal_design(columns, as.list(patterns[, names(knots), with = FALSE]))
   } else {
     Matrix::Matrix(0, nrow(patterns), 0, sparse = TRUE)
   }
@@ -725,6 +857,98 @@
     X <- X[, keep, drop = FALSE]
   }
   penalty <- .hal_penalty(columns, settings, A0.name)
+  # The linear terms after the basis functions: their values in each
+  # pattern; penalized unless in npenalize_vars.
+  n.basis <- ncol(X)
+  if (length(linear) > 0) {
+    X <- cbind(X, Matrix::Matrix(as.matrix(patterns[, linear, with = FALSE]), sparse = TRUE))
+    penalty <- c(penalty, ifelse(linear %in% settings$npenalize_vars, 0, 1))
+  }
+  # The first-order splines (x - k)+ after them, penalized.
+  if (nrow(hinges) > 0) {
+    H <- vapply(seq_len(nrow(hinges)), function(j)
+      pmax(as.numeric(patterns[[hinges$var[j]]]) - hinges$knot[j], 0), numeric(nrow(patterns)))
+    X <- cbind(X, Matrix::Matrix(matrix(H, nrow = nrow(patterns)), sparse = TRUE))
+    penalty <- c(penalty, rep(1, nrow(hinges)))
+  }
+  # The coefficients of the basis functions and of the linear terms, from
+  # those of the columns of X.
+  split.beta <- function(b) {
+    beta <- b[seq_len(n.basis)]
+    names(beta) <- .hal_column_names(columns, knots)
+    beta.linear <- stats::setNames(b[n.basis + seq_along(linear)], linear)
+    beta.hinge <- b[n.basis + length(linear) + seq_len(nrow(hinges))]
+    list(beta = beta, beta_linear = beta.linear, beta_hinge = beta.hinge)
+  }
+
+  # The patterns of the rows `rows` of by.id, with their events and time
+  # at risk.
+  collapse <- function(rows) {
+    by.id[rows, list(D = sum(D), RT = sum(RT)), by = "pat"][RT > 0]
+  }
+
+  # No penalty: Poisson regression on the same basis (and linear terms),
+  # by glm.fit(); its cross-validated loss on the same folds, for the
+  # choice between variants.
+  if (identical(settings$penalty, "none") && ncol(X) > 0) {
+    all <- collapse(seq_len(nrow(by.id)))
+    full <- .hal_glm(X[all$pat, , drop = FALSE], all$D, all$RT, settings$maxit)
+    if (is.null(full)) {
+      stop("The unpenalized Poisson fit (penalty = \"none\") failed for the HAL model of ",
+           name, ".", call. = FALSE)
+    }
+    if (!full$converged) {
+      warning("The unpenalized Poisson fit (penalty = \"none\") of the HAL model of ", name,
+              " did not converge; use fewer knots.", call. = FALSE)
+    }
+    ids <- unique(by.id$id)
+    losses <- vapply(folds, function(fold) {
+      loss <- 0
+      for (v in sort(unique(fold))) {
+        test <- by.id$id %in% ids[fold == v]
+        train <- collapse(which(!test))
+        fit.v <- .hal_glm(X[train$pat, , drop = FALSE], train$D, train$RT, settings$maxit)
+        test.rows <- by.id[which(test & by.id$RT > 0)]
+        if (is.null(fit.v)) {
+          loss <- loss + 1e6
+          next
+        }
+        if (nrow(test.rows) == 0) next
+        lp <- fit.v$coef[1] + as.numeric(X[test.rows$pat, , drop = FALSE] %*% fit.v$coef[-1])
+        loss <- loss + .hal_loss(cbind(lp), test.rows$D, test.rows$RT) / sum(fold == v)
+      }
+      loss
+    }, numeric(1))
+    b <- split.beta(full$coef[-1])
+    if (verbose) {
+      message(
+        "HAL model of ", name, ": ", nrow(columns), " basis functions and ",
+        length(linear), " linear terms on ", nrow(patterns), " patterns, unpenalized"
+      )
+    }
+    out <- list(
+      name = name,
+      vars = vars,
+      knots = knots,
+      columns = columns,
+      intercept = unname(full$coef[1]),
+      beta = b$beta,
+      linear = linear,
+      beta_linear = b$beta_linear,
+      hinges = hinges,
+      beta_hinge = b$beta_hinge,
+      lambda = 0,
+      lambda_cv = NA_real_,
+      cv = data.table(lambda = 0, cv_loss = mean(losses)),
+      cv_loss = mean(losses),
+      fallback = 0L,
+      converged = full$converged,
+      n_patterns = nrow(patterns),
+      n_events = n.events,
+      settings = settings
+    )
+    return(structure(out, class = "hal_fit"))
+  }
 
   # glmnet needs at least two columns, and at least one penalized one (it
   # rescales the penalty factors to sum to the number of columns): pad with
@@ -733,12 +957,6 @@
   if (pad) {
     X <- cbind(X, Matrix::Matrix(0, nrow(X), 1, sparse = TRUE))
     penalty <- c(penalty, 1)
-  }
-
-  # The patterns of the rows `rows` of by.id, with their events and time
-  # at risk.
-  collapse <- function(rows) {
-    by.id[rows, list(D = sum(D), RT = sum(RT)), by = "pat"][RT > 0]
   }
 
   if (ncol(X) == 0) {
@@ -751,6 +969,8 @@
       columns = columns,
       intercept = log(rate),
       beta = numeric(),
+      linear = character(),
+      beta_linear = numeric(),
       lambda = NA_real_,
       lambda_cv = NA_real_,
       cv = data.table(lambda = numeric(), cv_loss = numeric()),
@@ -833,7 +1053,43 @@
   if (pad) {
     beta <- beta[-length(beta)]
   }
-  names(beta) <- .hal_column_names(columns, knots)
+  b <- split.beta(beta)
+  beta <- b$beta
+
+  # relax_states: the main terms of state variables (counts and event-time
+  # variables) that this fit selects are refitted unpenalized, the rest
+  # penalized as before, with lambda chosen again by CV on the same folds.
+  if (isTRUE(settings$relax_states) && is.null(settings$.free)) {
+    state.vars <- c(settings$.count_names, settings$.T_names)
+    sel <- is.na(columns$var2) & columns$var1 %in% state.vars & beta != 0
+    free <- columns[sel, c("var1", "k1")]
+    if (nrow(free) > 0) {
+      second <- .hal_fit_one(
+        d,
+        vars,
+        utils::modifyList(settings, list(.free = free)),
+        A0.name,
+        folds,
+        name,
+        verbose
+      )
+      second$relaxed <- list(
+        free = paste0(free$var1, ">=", vapply(seq_len(nrow(free)), function(i) {
+          signif(knots[[free$var1[i]]][free$k1[i]], 4)
+        }, numeric(1))),
+        lambda_first = lambda[pick],
+        cv_loss_first = cv$cv_loss[pick]
+      )
+      if (verbose) {
+        message(
+          "HAL model of ", name, ": relax_states freed ", nrow(free),
+          " state terms (", paste(second$relaxed$free, collapse = ", "), ")"
+        )
+      }
+      return(second)
+    }
+  }
+
   if (verbose) {
     message(
       "HAL model of ", name, ": ", nrow(columns), " basis functions on ",
@@ -849,12 +1105,17 @@
     columns = columns,
     intercept = beta.all[1, pick],
     beta = beta,
+    linear = linear,
+    beta_linear = b$beta_linear,
+    hinges = hinges,
+    beta_hinge = b$beta_hinge,
     lambda = lambda,
     lambda_cv = lambda[pick],
     cv = cv,
     # The CV loss of this variant, for the choice between variants; a
-    # glmnet fallback counts against it, as in fit.hal().
-    cv_loss = cv$cv_loss[pick] + if (full$fallback > 1) 1e4 else 0,
+    # glmnet fallback with a penalty on the unpenalized terms (3 or 4)
+    # counts against it, as in fit.hal().
+    cv_loss = cv$cv_loss[pick] + if (full$fallback > 2) 1e4 else 0,
     fallback = full$fallback,
     n_patterns = nrow(patterns),
     n_events = n.events,
@@ -869,6 +1130,15 @@
 .hal_lp <- function(fit, newdata) {
   n <- nrow(newdata)
   lp <- rep(fit$intercept, n)
+  for (v in names(fit$beta_linear)) {
+    lp <- lp + fit$beta_linear[[v]] * as.numeric(newdata[[v]])
+  }
+  for (j in seq_along(fit$beta_hinge)) {
+    if (fit$beta_hinge[j] != 0) {
+      lp <- lp + fit$beta_hinge[j] *
+        pmax(as.numeric(newdata[[fit$hinges$var[j]]]) - fit$hinges$knot[j], 0)
+    }
+  }
   if (length(fit$beta) == 0) {
     return(lp)
   }
@@ -903,7 +1173,8 @@
 # on: those with a non-zero coefficient.
 .hal_state_vars <- function(fit, state.vars) {
   used <- fit$beta != 0
-  vars <- unique(c(fit$columns$var1[used], fit$columns$var2[used]))
+  vars <- unique(c(fit$columns$var1[used], fit$columns$var2[used],
+                   names(fit$beta_linear)[fit$beta_linear != 0]))
   intersect(state.vars, vars[!is.na(vars)])
 }
 
@@ -932,9 +1203,26 @@
     settings <- .hal_settings(hal_control, name)
     # The processes whose counts are covariates: basis I(N >= k).
     settings$.count_names <- count.names
+    settings$.T_names <- T.names
     settings$.A0_name <- A0.name
     code <- fit_types[[name]][["delta"]]
     vars <- .hal_variables(fit_types[[name]][["model"]], name, T.names)
+    bad.linear <- intersect(
+      unlist(c(settings$linear, settings$first_order,
+               lapply(hal_control$library, `[[`, "linear"),
+               lapply(hal_control$library, `[[`, "first_order"))),
+      c(count.names, T.names)
+    )
+    if (length(bad.linear) > 0) {
+      stop(
+        "hal_control$linear and first_order can only name baseline covariates, not the counts or ",
+        "event times ", paste(bad.linear, collapse = ", "), " (model of ", name, ").",
+        call. = FALSE
+      )
+    }
+    if (!settings$penalty %in% c("lasso", "none")) {
+      stop("hal_control$penalty must be \"lasso\" or \"none\".", call. = FALSE)
+    }
     rows.at.risk <- tmp.long$time <= tmp.long$final.time
     if (name %in% names(at.risks)) {
       rows.at.risk <- rows.at.risk & as.logical(at.risks[[name]](tmp.long))
@@ -968,10 +1256,16 @@
       library <- list(default = list())
     }
     variants <- lapply(library, function(changes) {
+      settings.v <- utils::modifyList(settings, changes)
+      # The variant's terms (variables) of this model, if it names them.
+      vars.v <- vars
+      if (!is.null(settings.v$terms[[name]])) {
+        vars.v <- intersect(vars, settings.v$terms[[name]])
+      }
       .hal_fit_one(
         d,
-        vars,
-        utils::modifyList(settings, changes),
+        vars.v,
+        settings.v,
         A0.name,
         folds,
         name,
@@ -1032,6 +1326,17 @@ print.hal_fit <- function(x, ...) {
     " non-zero) on ", x$n_patterns, " patterns, ", x$n_events, " events\n",
     sep = ""
   )
+  if (length(x$beta_hinge) > 0) {
+    cat("  first-order splines: ", sum(x$beta_hinge != 0), " of ", length(x$beta_hinge),
+        " non-zero\n", sep = "")
+  }
+  if (length(x$beta_linear) > 0) {
+    cat("  linear terms: ", paste0(names(x$beta_linear), " ", signif(x$beta_linear, 3),
+                                   collapse = ", "), "\n", sep = "")
+  }
+  if (identical(x$settings$penalty, "none")) {
+    cat("  unpenalized", if (isFALSE(x$converged)) " (did not converge)", "\n", sep = "")
+  }
   if (is.finite(x$lambda_cv)) {
     cat("  lambda (CV): ", signif(x$lambda_cv, 3), "\n", sep = "")
   }
