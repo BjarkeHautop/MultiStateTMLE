@@ -489,6 +489,106 @@
     list(clever1 = clever1, clever0 = clever0)
   }
 
+  # Years lost with blocks of one row (the exact integral of the step
+  # function risk), in ONE backward recursion instead of one per row.
+  #
+  # The integral sum_m D_m F(t_m) (D_m the length of the interval after row
+  # m, F(t_m) the risk by the m-th row) equals the expected number of target
+  # events with each event at row j counted c_j = sum_{m >= j} D_m = tau -
+  # t_j: Y_k = sum_{m >= k} D_m Q^(m)_k, with Q^(m) the risk recursion up to
+  # row m, solves the same recursion as Q with these weights:
+  #   Y_k = D_k E_k + P_stay Y_{k+1} + sum_j h_j Y_{k+1}(after a jump of j)
+  #         + c_{k+1} R_k,   and c_k in the states where a one-jump target
+  #         has happened,
+  # with E_k = Q^(k)_k (the last row of the recursion up to row k: the
+  # target's hazard, 1 where a one-jump target has happened) and R_k the
+  # target's hazard where it is added at every row (terminal and recurrent
+  # targets). Its clever covariates and, for lazy targeting steps, A and W
+  # are those of .years_lost_columns() with block_size = 1, in closed form:
+  # the sum over m > k uses the next row (Y_{k+1}, constants times c_{k+1}),
+  # and the term m = k the row itself (E_k, constants times D_k), as
+  # clever_fun() does at the last row of a recursion.
+  # options(MultiStateTMLE.years_lost_blocks = TRUE) gives the blocks of
+  # .years_lost_columns() instead (for the tests).
+  years_lost_recursion <- function() {
+    rows_all <- seq_len(N)
+    n_ids <- length(id_len)
+    id_of_row <- rep(seq_len(n_ids), id_len)
+    times <- dt[["time"]]
+    tau_id <- if (is.null(years_lost_tau)) times[id_end] else rep_len(years_lost_tau, n_ids)
+    delta <- c(times[-1L], NA) - times
+    delta[id_end] <- tau_id - times[id_end]
+    cw <- tau_id[id_of_row] - times
+    cw_next <- cw - delta
+    cw_next[id_end] <- 0
+
+    R_mat <- if (has_target_hazard) reward(rows_all) else matrix(0, nrow = N, ncol = S)
+    E_mat <- R_mat
+    E_mat[, already_idx] <- 1
+    add_R <- target_terminal_or_recurrent && has_target_hazard
+
+    Y <- matrix(0, nrow = N, ncol = S)
+    Y[id_end, ] <- delta[id_end] * E_mat[id_end, , drop = FALSE]
+    for (k in seq_len(max(id_len) - 1L)) {
+      l <- id_end[id_len > k] - k
+      Yn <- Y[l + 1L, , drop = FALSE]
+      Tt <- P_stay[l, , drop = FALSE] * Yn
+      for (j in jump_procs) {
+        Tt <- Tt + hz(state_processes[j], l) * after_jump(Yn, l, l, j)
+      }
+      if (add_R) {
+        Tt <- Tt + cw_next[l] * R_mat[l, , drop = FALSE]
+      }
+      Tt[, already_idx] <- cw_next[l]
+      Y[l, ] <- delta[l] * E_mat[l, , drop = FALSE] + Tt
+    }
+
+    # Y at the next row of the same id (0 after the last row).
+    Y_next <- matrix(0, nrow = N, ncol = S)
+    not_end <- which(!id_last)
+    Y_next[not_end, ] <- Y[not_end + 1L, , drop = FALSE]
+    at_risk <- dt[["at.risk"]]
+
+    # The clever covariates of years lost with each row in the state `s`.
+    clever_yl <- function(s) {
+      cl <- matrix(0, nrow = N, ncol = length(all_names), dimnames = list(NULL, all_names))
+      y0 <- Y_next[cbind(rows_all, s)]
+      e0 <- E_mat[cbind(rows_all, s)]
+      for (nm in terminal_names) {
+        v <- as.numeric(target_observed_by_state[s])
+        if (target_terminal && identical(nm, target_name)) {
+          v <- if (is_target_only_in_state) target_only[s] else rep(1, N)
+        }
+        cl[, nm] <- cw_next * v - y0 + delta * (v - e0)
+      }
+      counts_in_state <- if (is_target_only_in_state) target_only[s] else rep(1, N)
+      for (j in seq_len(M)) {
+        succ <- if (timed[j]) jumps[[j]][cbind(time_idx, s)] else jumps[[j]][s]
+        add <- counts_in_state * is_recurrent_state_processes[j]
+        cl[, state_processes[j]] <- Y_next[cbind(rows_all, succ)] + cw_next * add - y0 +
+          delta * (E_mat[cbind(rows_all, succ)] + add - e0)
+      }
+      at_risk * cl
+    }
+
+    res <- list(Q = Y[cbind(id_start, s_vec[id_start])][id_of_row])
+    cl <- clever_yl(s_vec)
+    for (nm in all_names) {
+      res[[paste0("clever.Q.years.lost.", nm)]] <- cl[, nm]
+    }
+    if (clever_by_state) {
+      by <- lapply(seq_len(S), function(s) clever_yl(rep(s, N)))
+      res$by_state <- lapply(stats::setNames(nm = all_names), function(nm) {
+        matrix(vapply(by, function(m) m[, nm], numeric(N)), nrow = N)
+      })
+    }
+    if (return_Q) {
+      res$A_mat <- at_risk * (Y_next + delta * E_mat)
+      res$W <- at_risk * cw
+    }
+    res
+  }
+
   all_rows <- seq_len(N)
   rec <- q_recursion(all_rows, id_len)
   out <- list(Q = rec$Q_mat[cbind(all_rows, s_vec)])
@@ -533,7 +633,10 @@
     }
   }
 
-  if (get_years_lost) {
+  if (get_years_lost && years_lost_block_size == 1 &&
+      !isTRUE(getOption("MultiStateTMLE.years_lost_blocks", FALSE))) {
+    out <- c(out[names(out) != "Q"], years_lost_recursion())
+  } else if (get_years_lost) {
     out <- c(
       out[names(out) != "Q"],
       .years_lost_columns(

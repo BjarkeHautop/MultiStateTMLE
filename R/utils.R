@@ -11,7 +11,7 @@
 # Defaults for the `control` argument of tmle_estimate().
 .tmle_control_defaults <- list(
   one_step = FALSE,
-  block_size = 10,
+  block_size = 1,
   target_by_state = NULL,
   fallback_by_state = TRUE,
   lazy_by_state = TRUE,

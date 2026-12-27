@@ -38,11 +38,13 @@ computed:
 \itemize{
 \item \code{one_step} (\code{FALSE}): if \code{TRUE}, return the one-step estimator
 instead of iterating the TMLE update.
-\item \code{block_size} (\code{10}): positive integer. For \code{\link[=years_lost]{years_lost()}}, the
-integral is approximated by evaluating the risk once per block of
-\code{block_size} consecutive time points. \code{1} gives the exact integral of
-the estimated risk; the computation time is roughly proportional to
-\code{1 / block_size}.
+\item \code{block_size} (\code{1}): positive integer. For \code{\link[=years_lost]{years_lost()}} (and the
+time at risk of \code{\link[=rate]{rate()}}), \code{1} gives the exact integral of the
+estimated risk, from one backward recursion (an event at time t counts
+tau - t), about as fast as a \code{\link[=risk]{risk()}}. A larger \code{block_size}
+approximates the integral by the risk once per block of \code{block_size}
+consecutive time points, with a recursion per block (slower on a fine
+time grid; the default before was 10).
 \item \code{target_by_state} (\code{NULL}): if \code{TRUE}, use state-specific clever
 covariates in the targeting step (hazards times exp(eps * clever),
 whose score is monotone in eps) from the start. \code{NULL} (as \code{FALSE}):
