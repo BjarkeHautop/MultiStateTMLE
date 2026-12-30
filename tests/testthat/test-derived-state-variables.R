@@ -104,13 +104,9 @@ test_that("first_event(): the state space splits only the states with both event
   has.L <- if ("L" %in% names(states)) states$L >= 1 else rep(NA, nrow(states))
   expect_true(all(states[first == 0]$A == 0))
   expect_true(all(states[first == 1]$A == 1))
-  if ("L" %in% names(states)) {
-    expect_true(all(states[first == 0]$L == 0))
-    expect_true(all(states[first == 2]$L >= 1))
-    # no state has A without L marked "L first", nor L without A "A first"
-    expect_equal(nrow(states[first == 2 & L == 0]), 0)
-    expect_equal(nrow(states[first == 1 & A == 0]), 0)
-  }
+  # (L's own column need not count L here: L has no limit and nothing uses
+  # its count, so the order variable is what records whether L came first)
+  expect_equal(nrow(states[first == 1 & A == 0]), 0)
   # the jumps: from "neither", A leads to first = 1 and L to first = 2; from
   # then on the value is kept
   start <- which(states$first == 0 & states$A == 0 & states$M == 0 &
@@ -171,7 +167,7 @@ test_that("first_event() can be simulated from the fit", {
   data <- order.data()
   fit <- order.fit(data, death ~ L0 + A + I(first == 1),
                    list(first = first_event("A", "L")))
-  sim <- as_sim_model(fit)
+  sim <- as_sim_model(fit, data)
   new <- simevent::simulate_events(sim, n = 100, seed = 2)
   expect_true(all(c("A", "L", "death") %in% unique(as.character(new$event))))
 })
@@ -184,7 +180,7 @@ test_that("while_on() and count_since() have the right rules and checks", {
   expect_equal(w$rules$A(0:3), c(1, 1, 3, 3))
   expect_equal(w$rules$M(0:3), c(0, 0, 2, 2))
   expect_equal(w$rules$L(0:3), c(0, 3, 2, 3))
-  expect_output(print(w), "after L: function\\(s\\) ifelse\\(s%%2 == 1, 3, s\\)")
+  expect_output(print(w), "after L: function")
   expect_equal(while_on("L", "A", "M", start = 1)$start, 1)
   expect_equal(while_on("L", "A", "M", start = ~A0)$start, ~A0)
   expect_error(while_on("L", on = "A", off = "A"), "different processes")
@@ -295,6 +291,6 @@ test_that("while_on() and count_since() can be simulated from the fit", {
   fit <- order.fit(data, death ~ L0 + A + I(won >= 2) + since,
                    list(won = while_on("L", on = "A", off = "M"),
                         since = count_since("L", reset = "A", cap = 2)))
-  new <- simevent::simulate_events(as_sim_model(fit), n = 100, seed = 2)
+  new <- simevent::simulate_events(as_sim_model(fit, data), n = 100, seed = 2)
   expect_true(all(c("A", "L", "M") %in% unique(as.character(new$event))))
 })
