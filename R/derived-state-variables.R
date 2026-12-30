@@ -135,6 +135,7 @@ first_is <- function(process, among) {
 # The rule that sets a variable still at 0 to `value` and leaves it
 # unchanged otherwise, with `value` written into it (so that it prints).
 .first_rule <- function(value) {
+  value <- as.numeric(value)
   rule <- eval(bquote(function(s) ifelse(s == 0, .(value), s)), baseenv())
   rule
 }

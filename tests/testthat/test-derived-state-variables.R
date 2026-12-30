@@ -13,7 +13,7 @@ test_that("first_event() and first_is() are state variables with the right rules
   for (k in 1:3) {
     expect_equal(v$rules[[k]](c(0, 1, 2, 3)), c(k, 1, 2, 3))
   }
-  expect_output(print(v), "after L: function\\(s\\) ifelse\\(s == 0, 2, s\\)")
+  expect_output(print(v), "after L: function ?\\(s\\) ifelse\\(s == 0, 2, s\\)")
 
   w <- first_is("L", among = c("A", "L"))
   expect_s3_class(w, "state_variable")
