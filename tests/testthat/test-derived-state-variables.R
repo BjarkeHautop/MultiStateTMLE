@@ -294,3 +294,82 @@ test_that("while_on() and count_since() can be simulated from the fit", {
   new <- simevent::simulate_events(as_sim_model(fit, data), n = 100, seed = 2)
   expect_true(all(c("A", "L", "M") %in% unique(as.character(new$event))))
 })
+
+# The rows of individuals whose events are all at distinct times after the
+# ordering (two events of one block in one cell share a time; the reference
+# functions above compare times strictly, so those individuals are left out).
+distinct.ids <- function(d) {
+  d <- data.table::as.data.table(d)
+  setdiff(unique(d$id), d[duplicated(d[, .(id, time)]), unique(id)])
+}
+
+test_that("derived variables follow event_order(): the order and grid of the fit, not of the raw data", {
+  skip_if_not_installed("simevent")
+  data <- order.data(300)
+  # L before A in a cell, so "A then L" recorded in one cell becomes "L first"
+  ord <- event_order("L", "A", "M", "death", unit = 0.25)
+  fit <- order.fit(data, death ~ L0 + A + I(first == 1) + I(won >= 2) + since,
+                   list(first = first_event("A", "L"),
+                        won = while_on("L", on = "A", off = "M"),
+                        since = count_since("L", reset = "A", cap = 2)),
+                   event_order = ord)
+  # the data as fit_initial() sees them
+  re <- .apply_event_order(data, ord, processes = c("death", "A", "L", "M", "censoring"),
+                           censoring = "censoring", tau = 3)
+  keep <- distinct.ids(re$data)
+  expect_gt(length(keep), 200)
+  tmp <- data.table::as.data.table(fit$tmp_long)[id %in% keep]
+  expect_equal(tmp$first, first.before(re$data, tmp$id, tmp$time))
+  ref <- history.before(re$data, tmp$id, tmp$time, cap = 2)
+  expect_equal(tmp$won, ref$while_on)
+  expect_equal(tmp$since, ref$since)
+  # informative: some A and L recorded in one cell with A first were
+  # reordered, so the raw data would give the other order
+  p <- data.table::as.data.table(re$ties$pairs)
+  expect_gt(p[first == "A" & second == "L" & reordered == TRUE, .N], 0)
+  expect_true(tmle_estimate(fit, risk(death), scale_intensity(A = 2))$checks$converged)
+})
+
+test_that("derived variables with event_order(), calibrate() and intervention_curve()", {
+  skip_if_not_installed("simevent")
+  data <- order.data(300)
+  n <- length(unique(data$id))
+  fit <- fit_initial(
+    data,
+    models = list(
+      death ~ L0 + A + I(first == 1),
+      hazard_model(A ~ L0 + I(first == 2), limit = 1),
+      L ~ L0,
+      hazard_model(M ~ L0, limit = 1),
+      censoring ~ L0
+    ),
+    tau = 3,
+    state_variables = list(first = first_event("A", "L")),
+    event_order = event_order("L", "A", "M", "death", unit = 0.1)
+  )
+  cal <- tmle_estimate(fit, risk(death), calibrate(risk(A), relative_change(0.8)))
+  expect_true(cal$checks$calibration$converged)
+  expect_true(is.finite(cal$estimate$estimate[1]))
+  alpha_hat <- cal$calibration$estimate[1]
+  expect_lt(alpha_hat, 1)
+  # the risk of A at alpha-hat is 0.8 x the risk of A as observed
+  zA <- tmle_estimate(fit, risk(A), scale_intensity(A = alpha_hat))$estimate$estimate[1]
+  z1 <- tmle_estimate(fit, risk(A))$estimate$estimate[1]
+  expect_lt(abs(zA - 0.8 * z1), 2 * n^(-1 / 2) / log(n))
+  cv <- intervention_curve(fit, risk(death), exposure = risk(A), alpha = c(0.5, 1, 2))
+  expect_true(all(is.finite(cv$estimate$estimate)))
+})
+
+test_that("derived variables with HAL on an event_order() grid", {
+  skip_if_not_installed("simevent")
+  skip_if_not_installed("glmnet")
+  data <- order.data(150)
+  fit <- order.fit(data, death ~ L0 + A + first + won,
+                   list(first = first_event("A", "L"),
+                        won = while_on("L", on = "A", off = "M")),
+                   fit = "hal", hal_control = list(seed = 1, v_folds = 3),
+                   event_order = event_order("L", "A", "M", "death", unit = 0.25))
+  e <- tmle_estimate(fit, risk(death), scale_intensity(A = 2))
+  expect_true(is.finite(e$estimate$estimate[1]))
+  expect_true(e$checks$converged)
+})
