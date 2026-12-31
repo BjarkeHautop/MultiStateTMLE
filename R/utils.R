@@ -14,6 +14,7 @@
   block_size = 1,
   target_by_state = NULL,
   fallback_by_state = TRUE,
+  step_control = TRUE,
   lazy_by_state = TRUE,
   conv_const = 1,
   max_iter = 10,

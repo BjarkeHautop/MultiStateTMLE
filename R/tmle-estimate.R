@@ -57,6 +57,15 @@
 #'     step exp(eps * clever) has a score that is monotone in eps. Not used
 #'     with `derivative = "analytic"`. `checks$fallback` records when the
 #'     fallback was used.
+#'   * `step_control` (`TRUE`): in the default targeting step, each process
+#'     gets its own eps and all are applied at once, which can overshoot
+#'     and oscillate when the sums that give eps are small. With
+#'     `step_control`, the steps are halved each time the mean of the
+#'     efficient influence curve grows from one iteration to the next, and
+#'     the fit is marked `checks$unstable` if it more than doubles; an
+#'     unstable fit counts as failed for `fallback_by_state`. It uses only
+#'     the iterations' own means, so it costs nothing when the steps
+#'     converge. `FALSE` gives the targeting without step control.
 #'   * `chunk_gb` (`1`): without parallel workers, the backward recursion
 #'     runs over blocks of whole individuals, one after the other, so that
 #'     its working memory does not grow with the sample size: blocks of
@@ -411,6 +420,11 @@ tmle_estimate <- function(
       return(TRUE)
     }
     if (!isTRUE(control$one_step) && !all(fit$checks$converged)) {
+      return(TRUE)
+    }
+    # The default step oscillated: the mean of the EIC more than doubled
+    # from one iteration to the next (control$step_control).
+    if (isTRUE(any(fit$checks$unstable))) {
       return(TRUE)
     }
     # A degenerate jump: the targeting moved far from where it started.
@@ -833,6 +847,14 @@ tmle_estimate <- function(
   #-- tmle iterations:
 
   converged <- FALSE
+  # Step control of the default targeting step (control$step_control): the
+  # norm |mean(EIC)| of the previous iteration, the factor the steps are
+  # multiplied by (halved each time the norm grows), and whether it ever
+  # more than doubled (checks$unstable; .tmle_fixed() then falls back).
+  step.control <- !target_by_state && !isFALSE(control$step_control)
+  prev.norm <- Inf
+  damp <- 1
+  unstable <- FALSE
   years_lost <- target$estimand == "years_lost"
   clever.Q.label <- if (years_lost) {
     "clever.Q.years.lost."
@@ -1059,6 +1081,19 @@ tmle_estimate <- function(
     if (verbose) {
       message("Mean of the efficient influence curve: ", abs(mean(eic)))
     }
+    if (step.control) {
+      norm.now <- abs(mean(eic))
+      if (is.finite(prev.norm) && norm.now > prev.norm) {
+        if (norm.now > 2 * prev.norm) {
+          unstable <- TRUE
+        }
+        damp <- damp / 2
+        if (verbose) {
+          message("The mean of the EIC grew: the next steps are multiplied by ", damp, ".")
+        }
+      }
+      prev.norm <- norm.now
+    }
 
     if (iter > min_iter) {
       # se.init (fixed at iteration 1) keeps this threshold stable rather
@@ -1076,6 +1111,9 @@ tmle_estimate <- function(
     for (process.jj in clever.ids) {
       name.jj <- process.names[process.jj]
       eps.jj <- solve_eps(process.jj)
+      if (step.control) {
+        eps.jj <- damp * eps.jj
+      }
       if (verbose) {
         message("eps.", name.jj, " = ", eps.jj)
       }
@@ -1161,6 +1199,7 @@ tmle_estimate <- function(
       eic_solved_at = stats::setNames(abs(mean(eic)), target.name),
       se_initial = stats::setNames(se.init, target.name),
       converged = stats::setNames(converged, target.name),
+      unstable = stats::setNames(unstable, target.name),
       weights = weights,
       n_truncated = n.truncated,
       ess = ess
@@ -1182,7 +1221,7 @@ tmle_estimate <- function(
     fit$initial_estimate
   }))
   out$eic <- unlist(lapply(fits, function(fit) fit$eic), recursive = FALSE)
-  for (check in c("iter", "eic_solved_at", "se_initial", "converged", "fallback")) {
+  for (check in c("iter", "eic_solved_at", "se_initial", "converged", "unstable", "fallback")) {
     out$checks[[check]] <- unlist(lapply(fits, function(fit) {
       fit$checks[[check]]
     }))
