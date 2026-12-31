@@ -455,6 +455,9 @@ print.tmle_rate <- function(x, ...) {
     all(vapply(fits, function(f) isTRUE(all(f$checks$converged)), logical(1))), nm
   )
   checks$se_initial <- stats::setNames(se, nm)
+  checks$unstable <- stats::setNames(
+    any(vapply(fits, function(f) isTRUE(any(f$checks$unstable)), logical(1))), nm
+  )
   fallback <- unlist(lapply(names(fits), function(k) {
     fb <- fits[[k]]$checks$fallback
     if (!is.null(fb)) paste0(k, ": ", fb)
