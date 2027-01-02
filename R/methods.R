@@ -80,6 +80,10 @@ print.initial_fit <- function(x, ...) {
       )
     }
   }
+  if (!is.null(x$treatment_density)) {
+    cat("\n")
+    print(x$treatment_density)
+  }
   if (!is.null(x$treatment_model)) {
     cat(
       "\nTreatment model: ",
