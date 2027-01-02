@@ -21,7 +21,10 @@
 #'   Must be one of the `arms` prepared by [fit_initial()]. Without it, each
 #'   individual keeps their observed treatment.
 #'   In the baseline setting (see Baseline setting), `a = c(1, 0)` estimates
-#'   both arms together, with their risk difference and risk ratio.
+#'   both arms together, with their risk difference and risk ratio. There it
+#'   can also be a stochastic intervention on a continuous or binary
+#'   treatment, [shift_treatment()] or [tilt_treatment()], or a list of them;
+#'   they are compared with the natural course of the treatment.
 #' @param control A named list of settings for how the estimate is
 #'   computed:
 #'   * `one_step` (`FALSE`): if `TRUE`, return the one-step estimator
@@ -310,6 +313,17 @@ tmle_estimate <- function(
   target <- .resolve_parameter(target, initial_fit)
   .assert_parameter(target, initial_fit)
   .assert_intervention(intervention, initial_fit)
+  # Stochastic interventions on the baseline treatment.
+  if (inherits(a, "treatment_intervention") ||
+        (is.list(a) && length(a) > 0 && all(vapply(a, inherits, logical(1), "treatment_intervention")))) {
+    control <- .tmle_control(control)
+    checkmate::assert_flag(verbose)
+    if (!is.null(intervention) || !is.null(times) || control$targeting != "iterative" || control$one_step) {
+      stop("shift_treatment() and tilt_treatment() are for the risk at tau by iterative targeting: without ",
+           "`intervention`, `times`, control$one_step or control$targeting = \"one_step_tmle\".", call. = FALSE)
+    }
+    return(.tmle_stochastic(initial_fit, target, a, control, verbose))
+  }
   if (length(a) == 2) {
     # both arms together, in the baseline setting (see below)
     for (aa in a) .assert_a(aa, initial_fit)

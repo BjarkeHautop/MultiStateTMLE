@@ -25,7 +25,9 @@
 #' @param censoring String. Name of the censoring process in `models`.
 #' @param treatment_model Optional logistic regression model for the
 #'   baseline treatment, a two-sided formula such as
-#'   `treatment ~ biomarker`. Required when `arms` is given.
+#'   `treatment ~ biomarker`. Required when `arms` is given. For a continuous
+#'   baseline treatment, a [density_model()], for [shift_treatment()] and
+#'   [tilt_treatment()] in the baseline setting.
 #' @param arms Integer vector of the baseline treatment values (`0`/`1`) to
 #'   prepare interventional hazards and clever weights for. Each value can
 #'   then be passed as `a` to [tmle_estimate()] and
@@ -392,6 +394,20 @@ fit_initial <- function(
   checkmate::assert_class(event_order, "event_order", null.ok = TRUE)
   models <- .as_hazard_models(models)
   checkmate::assert_string(censoring)
+  # A continuous baseline treatment: its density is fitted at the end, and
+  # the hazards are as without a treatment model.
+  density.model <- NULL
+  if (inherits(treatment_model, "density_model")) {
+    density.model <- treatment_model
+    treatment_model <- NULL
+    if (!is.null(arms)) {
+      stop("`arms` is for a binary treatment, not with density_model().", call. = FALSE)
+    }
+    absent <- setdiff(all.vars(density.model$formula), names(data))
+    if (length(absent) > 0) {
+      stop("density_model(): data has no column ", paste(absent, collapse = ", "), ".", call. = FALSE)
+    }
+  }
   if (!censoring %in% names(models)) {
     stop(
       "models has no model for the censoring process \"",
@@ -466,7 +482,8 @@ fit_initial <- function(
     "time",
     unlist(lapply(models, function(model) all.vars(model$formula[[3]]))),
     .state_variable_covariates(state_variables),
-    if (!is.null(treatment_model)) all.vars(treatment_model)
+    if (!is.null(treatment_model)) all.vars(treatment_model),
+    if (!is.null(density.model)) all.vars(density.model$formula)
   ))
   missing <- Filter(
     function(name) anyNA(data[[name]]),
@@ -538,7 +555,29 @@ fit_initial <- function(
     at_risk = fit$processes$at_risk,
     tracked = fit$processes$tracked
   )
+  if (!is.null(density.model)) {
+    .assert_baseline_fit(fit, "density_model()")
+    base <- .baseline_rows(data, unique(fit$tmp_long[["id"]]))
+    fit$treatment_density <- .fit_treatment_density(density.model, base, verbose)
+    fit$treatment_density$baseline <- base
+    .message_no_products(fit)
+  }
   fit
+}
+
+# A note if a HAL hazard model has a continuous treatment but cannot use
+# products of it with the covariates (the default first_order).
+.message_no_products <- function(fit) {
+  A <- fit$treatment_density$name
+  for (name in names(fit$hal_fits)) {
+    vars <- all.vars(fit$models[[name]]$formula[[3]])
+    if (!A %in% vars || length(vars) < 2) next
+    cols <- fit$hal_fits[[name]]$columns
+    if (!any(!is.na(cols$var2) & (cols$var1 == A | cols$var2 == A))) {
+      message("The HAL model of ", name, " has no products of ", A, " with other covariates. To allow them, use ",
+              "two_way = \"all\" and first_order = character(0) in hal_control or the learner.")
+    }
+  }
 }
 
 # fit_initial() with the processes given as `fit_types`, a named list of
