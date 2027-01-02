@@ -23,7 +23,8 @@
 #'   In the baseline setting (see Baseline setting), `a = c(1, 0)` estimates
 #'   both arms together, with their risk difference and risk ratio. There it
 #'   can also be a stochastic intervention on a continuous or binary
-#'   treatment, [shift_treatment()] or [tilt_treatment()], or a list of them;
+#'   treatment, [shift_treatment()], [tilt_treatment()] or
+#'   [calibrate_treatment()], or a list of them;
 #'   they are compared with the natural course of the treatment.
 #' @param control A named list of settings for how the estimate is
 #'   computed:
