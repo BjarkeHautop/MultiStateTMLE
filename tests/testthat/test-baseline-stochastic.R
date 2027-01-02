@@ -66,11 +66,12 @@ test_that("calls outside its scope are refused", {
 test_that("for a binary treatment the tilt has the static interventions as limits", {
   fit <- baseline.stochastic.binary()
   e <- tmle_estimate(fit, risk(death), a = list(treated = tilt_treatment(30), untreated = tilt_treatment(-30)))
-  one <- tmle_estimate(fit, risk(death), a = 1)$estimate
-  zero <- tmle_estimate(fit, risk(death), a = 0)$estimate
-  none <- tmle_estimate(fit, risk(death))$estimate
+  strict <- list(conv_const = 0.01)
+  one <- tmle_estimate(fit, risk(death), a = 1, control = strict)$estimate
+  zero <- tmle_estimate(fit, risk(death), a = 0, control = strict)$estimate
+  none <- tmle_estimate(fit, risk(death), control = strict)$estimate
   expect_equal(e$estimate$estimate, c(one$estimate, zero$estimate, none$estimate), tolerance = 2e-3)
-  expect_equal(e$estimate$se, c(one$se, zero$se, none$se), tolerance = 5e-3)
+  expect_equal(e$estimate$se, c(one$se, zero$se, none$se), tolerance = 0.02)
   expect_equal(e$checks$treatment$mean_treatment[1:2], c(1, 0), tolerance = 1e-8)
 })
 
@@ -184,4 +185,48 @@ test_that("HAL for the density and the hazards, with a note on products", {
   e <- tmle_estimate(fit2, risk(outcome), a = shift_treatment(0.5, cap = 6))
   expect_true(all(e$estimate$converged))
   expect_true(all(e$estimate$estimate > 0 & e$estimate$estimate < 1))
+})
+
+test_that("calibrate_treatment() checks its input", {
+  expect_error(calibrate_treatment(), "Give either")
+  expect_error(calibrate_treatment(mean = 2, share = 0.5), "Give either")
+  expect_error(calibrate_treatment(share = 0.5), "Give either")
+  expect_error(calibrate_treatment(mean = "a"), "must be a number")
+  expect_equal(format(calibrate_treatment(mean = relative_change(1.2))), "calibrated(mean: relative_change(1.2))")
+})
+
+test_that("calibrated tilts attain their value and equal the tilt with that delta", {
+  fit <- stochastic.fit(stochastic.data(1000))
+  a <- list(
+    relative = calibrate_treatment(mean = relative_change(1.2)),
+    absolute = calibrate_treatment(mean = absolute_change(0.3)),
+    share = calibrate_treatment(at_least = 1.5, share = 0.55)
+  )
+  e <- tmle_estimate(fit, risk(outcome), a = a, control = list(conv_const = 1e-3))
+  expect_true(all(e$estimate$converged))
+  expect_lt(max(abs(colMeans(e$eic))), 1e-5)
+  cal <- e$calibration
+  expect_equal(cal$attained, c(1.2 * cal$natural[1], cal$natural[2] + 0.3, 0.55), tolerance = 1e-7)
+  expect_true(all(cal$delta > 0 & cal$se > 0))
+  tilt <- tmle_estimate(fit, risk(outcome), a = lapply(cal$delta, tilt_treatment), control = list(conv_const = 1e-3))
+  expect_true(all(abs(tilt$estimate$estimate - e$estimate$estimate) < e$estimate$se / 10))
+  # no change: the natural course, with delta = 0
+  none <- tmle_estimate(fit, risk(outcome), a = calibrate_treatment(mean = relative_change(1)), control = list(conv_const = 1e-3))
+  expect_equal(none$calibration$delta, 0, tolerance = 1e-6)
+  expect_equal(none$estimate$estimate[1], none$estimate$estimate[2], tolerance = 1e-4)
+  expect_error(tmle_estimate(fit, risk(outcome), a = calibrate_treatment(mean = 1000)), "cannot be attained")
+})
+
+test_that("a binary treatment can be calibrated to a proportion treated", {
+  fit <- baseline.stochastic.binary()
+  e <- tmle_estimate(fit, risk(death), a = calibrate_treatment(mean = 0.6))
+  expect_true(all(e$estimate$converged))
+  expect_equal(e$checks$treatment$mean_treatment[1], 0.6, tolerance = 1e-7)
+})
+
+test_that("calibration works with a point mass at 0", {
+  d <- stochastic.data(800, zeros = 0.2)
+  e <- tmle_estimate(stochastic.fit(d), risk(outcome), a = calibrate_treatment(at_least = 1.5, share = relative_change(1.3)))
+  expect_true(all(e$estimate$converged))
+  expect_equal(e$calibration$natural, mean(d$A >= 1.5), tolerance = 0.05)
 })

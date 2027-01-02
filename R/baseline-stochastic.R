@@ -6,6 +6,7 @@
 #   shift_treatment(delta, cap)  A -> A + delta(L) if that is at most cap(L),
 #                                else A (Diaz Munoz and van der Laan, 2012;
 #                                Diaz and van der Laan, 2018)
+#   calibrate_treatment()        the tilt with delta solved from a summary
 #   tilt_treatment(delta)        pi^delta(a | L) prop. to exp(delta a) pi(a | L)
 #                                (incremental; for a binary treatment the odds
 #                                are multiplied by exp(delta), Kennedy, 2019)
@@ -49,6 +50,18 @@
 #' The estimate under a shift is doubly robust. Under a tilt the treatment
 #' model is always needed, also when the hazards are correct.
 #'
+#' `calibrate_treatment()` is the tilt whose `delta` gives a summary of the
+#' treatment a chosen value: its mean (`mean`), or the proportion with at least
+#' some value (`at_least` and `share`). Both increase with `delta`, so there is
+#' one solution for every value between the smallest and the largest possible.
+#' `delta` is estimated, and the standard errors account for it; the estimate
+#' of `delta` is in the result's `calibration`. For a binary treatment, `mean`
+#' is the proportion treated.
+#'
+#' @param mean,share The value to attain: a number, or a change from the natural
+#'   course given by [relative_change()] or [absolute_change()]. `share` goes
+#'   with `at_least`.
+#' @param at_least With `share`: the value the treatment should be at least.
 #' @param delta For `shift_treatment()`, a number, or a one-sided formula of
 #'   baseline covariates, at least 0. For `tilt_treatment()`, a number.
 #' @param cap The largest treatment value to shift to: a number, or a
@@ -58,6 +71,9 @@
 #' shift_treatment(30, cap = 600)
 #' shift_treatment(~ ifelse(age > 70, 15, 30), cap = 600)
 #' tilt_treatment(log(2))
+#' # 20% higher mean, and 60% with at least 150:
+#' calibrate_treatment(mean = relative_change(1.2))
+#' calibrate_treatment(at_least = 150, share = 0.6)
 #' @name stochastic-treatment
 NULL
 
@@ -81,9 +97,31 @@ tilt_treatment <- function(delta) {
   structure(list(type = "tilt", delta = delta), class = "treatment_intervention")
 }
 
+#' @rdname stochastic-treatment
+#' @export
+calibrate_treatment <- function(mean = NULL, at_least = NULL, share = NULL) {
+  if (is.null(mean) == is.null(share) || is.null(at_least) != is.null(share)) {
+    stop("Give either `mean`, or `at_least` and `share`.", call. = FALSE)
+  }
+  rule <- if (is.null(mean)) share else mean
+  if (is.numeric(rule)) {
+    checkmate::assert_number(rule, finite = TRUE, .var.name = if (is.null(mean)) "share" else "mean")
+    rule <- .calibration_rule("level", rule)
+  }
+  if (!inherits(rule, "calibration_rule")) {
+    stop("The value to attain must be a number, relative_change() or absolute_change().", call. = FALSE)
+  }
+  checkmate::assert_number(at_least, finite = TRUE, null.ok = TRUE)
+  structure(list(type = "calibrate", rule = rule, at_least = at_least), class = "treatment_intervention")
+}
+
 #' @export
 format.treatment_intervention <- function(x, ...) {
   f <- function(v) if (inherits(v, "formula")) .deparse_one_line(v) else format(v, digits = 4)
+  if (x$type == "calibrate") {
+    return(paste0("calibrated(", if (is.null(x$at_least)) "mean" else paste0("share >= ", f(x$at_least)), ": ",
+                  if (x$rule$rule == "level") f(x$rule$value) else format(x$rule), ")"))
+  }
   if (x$type == "tilt") {
     return(if (x$delta == 0) "natural course" else paste0("tilt(", f(x$delta), ")"))
   }
@@ -436,8 +474,22 @@ print.treatment_density <- function(x, ...) {
     if (all(delta == 0)) { moved <- rep(1, n); stay <- rep(0, n) }
   } else {
     a.star <- cbind(A, node.a)
-    e.A <- exp(intervention$delta * (A - mean(A)))               # centred: no overflow
-    e.node <- exp(intervention$delta * (nodes - mean(A)))
+    if (intervention$type == "calibrate") {
+      # the summary g(A) at the observed values and, averaged over each bin,
+      # at the nodes; theta = ref E[g(A)] + add
+      g <- function(a) if (is.null(intervention$at_least)) a else as.numeric(a >= intervention$at_least)
+      g.A <- g(A)
+      g.node <- g(nodes)
+      if (!binary && !is.null(intervention$at_least)) {
+        bin <- pmax(findInterval(A, density$edges, left.open = TRUE, all.inside = TRUE), 1) + atom
+        if (atom) bin[A == 0] <- 1
+        v <- as.numeric(tapply(g.A, factor(bin, seq_len(G)), mean))
+        g.node[!is.na(v)] <- v[!is.na(v)]
+      }
+      rule <- intervention$rule
+      ref <- switch(rule$rule, level = 0, absolute_change = 1, relative_change = rule$value)
+      add <- if (rule$rule == "relative_change") 0 else rule$value
+    }
   }
 
   #-- F_1(tau | a, L) at a.star, in blocks of individuals, after the
@@ -454,6 +506,23 @@ print.treatment_density <- function(x, ...) {
     out
   }
 
+  #-- calibration: the delta at which the summary is theta, for the density p
+  log.size <- max(abs(nodes - mean(A)))
+  tilted_by <- function(p, delta) {
+    u <- p * matrix(exp(delta * nodes - max(delta * nodes)), n, G, byrow = TRUE)
+    u / rowSums(u)
+  }
+  solve_delta <- function(p) {
+    theta <- ref * mean(p %*% g.node) + add
+    f <- function(delta) mean(tilted_by(p, delta) %*% g.node) - theta
+    lim <- 30 / log.size
+    if (!(f(-lim) < 0 && f(lim) > 0)) {
+      stop("calibrate_treatment(): the value ", signif(theta, 4), " cannot be attained by a tilt; it gives values ",
+           "between about ", signif(f(-lim) + theta, 3), " and ", signif(f(lim) + theta, 3), ".", call. = FALSE)
+    }
+    stats::uniroot(f, c(-lim, lim), tol = 1e-10 / log.size)$root
+  }
+
   #-- everything that depends on the current hazards and density
   state <- function(P.obs, risks, p, moved) {
     obs <- .risk_state(P.obs, j)
@@ -463,6 +532,9 @@ print.treatment_density <- function(x, ...) {
       H.node <- risks[, -1, drop = FALSE] - Q
       H <- risks[, 1] - Q
     } else {
+      delta <- if (intervention$type == "calibrate") solve_delta(p) else intervention$delta
+      e.A <- exp(delta * (A - mean(A)))                          # centred: no overflow
+      e.node <- exp(delta * (nodes - mean(A)))
       M <- as.numeric(p %*% e.node)
       r <- e.A / M
       r.node <- outer(1 / M, e.node)
@@ -474,15 +546,73 @@ print.treatment_density <- function(x, ...) {
     for (k in causes) D.T <- D.T + rowSums(w.obs * ((k == j) - obs$after) * (dN[[k]] - P.obs[[k]]))
     psi <- mean(Q)
     eic <- cbind(T = r * D.T, A = H, L = Q - psi)
-    list(obs = obs, r = r, Q = Q, H = H, H.node = H.node, psi = psi, eic = eic,
-         pn = colMeans(eic), se = sqrt(mean(rowSums(eic)^2) / n))
+    out <- list(obs = obs, r = r, Q = Q, H = H, H.node = H.node, psi = psi)
+    if (intervention$type != "shift") {
+      out$e.node <- e.node
+    }
+    if (intervention$type == "calibrate") {
+      # the summary under the tilt minus theta: its EIC, in the treatment
+      # part (H2, a score of the density) and the part of L
+      pd <- p * r.node
+      g1 <- as.numeric(pd %*% g.node)
+      g0 <- as.numeric(p %*% g.node)
+      out$H2 <- r * (g.A - g1) - ref * (g.A - g0)
+      out$H2.node <- r.node * outer(-g1, g.node, "+") - ref * outer(-g0, g.node, "+")
+      cal.L <- g1 - mean(g1) - ref * (g0 - mean(g0))
+      # derivatives in delta: mean covariances under the tilt
+      a1 <- as.numeric(pd %*% nodes)
+      d.psi <- mean(as.numeric((pd * risks[, -1, drop = FALSE]) %*% nodes) - a1 * Q)
+      d.g <- mean(as.numeric(pd %*% (g.node * nodes)) - a1 * g1)
+      kappa <- d.psi / d.g
+      eic[, "A"] <- eic[, "A"] - kappa * out$H2
+      eic[, "L"] <- eic[, "L"] - kappa * cal.L
+      out$calibration <- list(delta = delta, delta.eic = -(out$H2 + cal.L) / d.g, attained = mean(g1),
+                              attained.eic = ref * (g.A - mean(g0)), natural = mean(g0), kappa = kappa)
+      out$pn2 <- c(mean(out$H2), stats::sd(out$H2 + cal.L) / sqrt(n))
+    }
+    out$eic <- eic
+    out$pn <- colMeans(eic)
+    out$se <- sqrt(mean(rowSums(eic)^2) / n)
+    out
   }
   # the root of a decreasing function of eps
   solve_eps <- function(f, size) {
-    if (!is.finite(size) || size < 1e-14) return(0)
+    if (!is.finite(size) || size < 1e-10) return(0)
     lim <- 5 / size
     tryCatch(stats::uniroot(f, c(-lim, lim), extendInt = "downX", tol = 1e-12)$root,
              error = function(e) { warning("A targeting step failed: ", conditionMessage(e), call. = FALSE); 0 })
+  }
+
+  # the maximum likelihood step of the density along two directions (Newton)
+  solve_eps2 <- function(p, H, H.node) {
+    loglik <- function(e) {
+      u <- e[1] * H.node[[1]] + e[2] * H.node[[2]]
+      top <- apply(u, 1, max)
+      w <- p * exp(u - top)
+      s <- rowSums(w)
+      list(value = sum(H %*% e) - sum(top + log(s)), p = w / s)
+    }
+    e <- c(0, 0)
+    now <- loglik(e)
+    for (k in 1:50) {
+      m <- vapply(H.node, function(h) rowSums(now$p * h), numeric(n))
+      score <- colSums(H - m)
+      V <- matrix(0, 2, 2)
+      for (a in 1:2) for (b in 1:2) V[a, b] <- sum(rowSums(now$p * H.node[[a]] * H.node[[b]]) - m[, a] * m[, b])
+      size <- sqrt(pmax(diag(V), 1e-300))
+      if (max(abs(score) / size) < 1e-9) break
+      step <- tryCatch(solve(V, score), error = function(err) score / size^2 / 2)
+      repeat {
+        new <- loglik(e + step)
+        if (is.finite(new$value) && new$value >= now$value - 1e-12 * abs(now$value)) break
+        step <- step / 2
+        if (max(abs(step) * size) < 1e-12) { new <- now; step <- c(0, 0); break }
+      }
+      e <- e + step
+      now <- new
+      if (all(step == 0)) break
+    }
+    now$p
   }
 
   P.obs <- .hazards_at(x, cbind(A), seq_len(n))
@@ -490,8 +620,12 @@ print.treatment_density <- function(x, ...) {
   risks <- risks_at(steps)
   if (intervention$type != "shift") moved <- NULL
   st <- st0 <- state(P.obs, risks, p, moved)
-  crit <- control$conv_const * st0$se / log(n)
-  solved <- function(s) all(abs(s$pn[c("T", "A")]) <= crit)
+  # much smaller than the SE of the risk, since the contrasts with the natural
+  # course can have a several times smaller SE
+  tol <- 0.05 * control$conv_const / log(n)
+  solved <- function(s) {
+    all(abs(s$pn[c("T", "A")]) <= tol * st0$se) && (is.null(s$pn2) || abs(s$pn2[1]) <= tol * max(s$pn2[2], 1e-6 * stats::sd(A)))
+  }
   path <- data.table::data.table(iter = 0L, estimate = st$psi, pn.T = st$pn[["T"]], pn.A = st$pn[["A"]], eps.A = NA_real_)
   it <- 0L
   while (!solved(st) && it < control$max_iter) {
@@ -507,13 +641,18 @@ print.treatment_density <- function(x, ...) {
     risks <- risks_at(steps)
     st <- state(P.obs, risks, p, moved)
     #-- 2. the density, with H at the new hazards
-    tilted <- function(e) {
-      u <- e * st$H.node
-      u <- p * exp(u - apply(u, 1, max))
-      u / rowSums(u)
+    if (intervention$type == "calibrate") {
+      p <- solve_eps2(p, cbind(st$H, st$H2), list(st$H.node, st$H2.node))
+      eps.A <- NA_real_
+    } else {
+      tilted <- function(e) {
+        u <- e * st$H.node
+        u <- p * exp(u - apply(u, 1, max))
+        u / rowSums(u)
+      }
+      eps.A <- solve_eps(function(e) sum(st$H - rowSums(tilted(e) * st$H.node)), max(abs(st$H.node)))
+      p <- tilted(eps.A)
     }
-    eps.A <- solve_eps(function(e) sum(st$H - rowSums(tilted(e) * st$H.node)), max(abs(st$H.node)))
-    p <- tilted(eps.A)
     if (intervention$type == "shift") {
       # the ratio after the update: pi(A - delta) and pi(A) have moved
       # with H at d(A - delta) = A and at d(A)
@@ -535,12 +674,12 @@ print.treatment_density <- function(x, ...) {
             " iterations (mean in SE: ", signif(abs(sum(st$pn)) / st$se, 2), ").", call. = FALSE)
   }
   mean.a <- if (intervention$type == "shift") mean(rowSums(p * a.star[, -1, drop = FALSE])) else
-    mean(as.numeric(p %*% (e.node * nodes)) / as.numeric(p %*% e.node))
+    mean(as.numeric(p %*% (st$e.node * nodes)) / as.numeric(p %*% st$e.node))
   if (!converged && control$not_converged == "na") st$psi <- st$se <- NA_real_
   list(psi = st$psi, se = st$se, initial = st0$psi, eic = rowSums(st$eic), converged = converged,
        iter = it, path = path, components = rbind(initial = st0$pn, final = st$pn),
        mean_ratio = mean(st$r), max_ratio = max(st$r), ess = sum(st$r)^2 / sum(st$r^2) / n,
-       mean_treatment = mean.a)
+       mean_treatment = mean.a, calibration = st$calibration)
 }
 
 # tmle_estimate() with `a` a treatment_intervention or a list of them: the
@@ -594,6 +733,17 @@ print.treatment_density <- function(x, ...) {
       )
     }))
   }))
+  calibration <- data.table::rbindlist(lapply(names(fits), function(j) {
+    data.table::rbindlist(lapply(labels, function(l) {
+      cal <- fits[[j]][[l]]$calibration
+      if (is.null(cal)) return(NULL)
+      se <- sqrt(mean(cal$delta.eic^2) / length(cal$delta.eic))
+      data.table::data.table(target = j, intervention = l, delta = cal$delta, se = se,
+                             lower = cal$delta - z * se, upper = cal$delta + z * se,
+                             natural = cal$natural, attained = cal$attained,
+                             attained_se = sqrt(mean(cal$attained.eic^2) / length(cal$attained.eic)))
+    }))
+  }))
   one <- fits[[1]]
   get <- function(what) vapply(one, `[[`, numeric(1), what)
   eic <- do.call(cbind, lapply(fits, function(f) vapply(f, `[[`, numeric(initial_fit$n), "eic")))
@@ -601,7 +751,7 @@ print.treatment_density <- function(x, ...) {
   structure(
     list(
       estimate = estimate, contrasts = contrasts, target = target, a = stats::setNames(a, labels),
-      method = "tmle", eic = eic,
+      method = "tmle", eic = eic, calibration = if (nrow(calibration) > 0) calibration,
       checks = list(
         # the same for every target before targeting; here at the first one
         treatment = data.table::data.table(
@@ -625,6 +775,10 @@ print.tmle_stochastic <- function(x, ...) {
   if (nrow(x$contrasts) > 0) {
     cat("\nAgainst the natural course:\n")
     print(x$contrasts)
+  }
+  if (!is.null(x$calibration)) {
+    cat("\nCalibration (the summary of the treatment in the natural course and attained):\n")
+    print(x$calibration)
   }
   cat("\nThe treatment under each intervention:\n")
   print(x$checks$treatment[, c("intervention", "mean_treatment", "effective_fraction", "max_ratio")])
